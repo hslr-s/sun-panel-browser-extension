@@ -139,5 +139,12 @@
   },
   "setting": {
     "homePageInIframeTip": "Turning on this function will open the homepage you set in a built-in frame (iframe). Turning it on can effectively improve the page opening speed. \nPlease note that because some websites have disabled built-in frame access, if your Sun-Panel card has an opening mode set to 'Open the current page', it will be inaccessible. At this time, you can set it to open in a new window or disable this \nFunction."
+  },
+  "about": {
+    "title": "About",
+    "version": "Version",
+    "officialWebsite": "Official website",
+    "openSource": "This project",
+    "openApiNote": "This project is developed based on Sun-Panel OpenAPI"
   }
 }

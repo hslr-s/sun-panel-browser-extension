@@ -13,6 +13,8 @@ import { normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
 const { t, locale } = useI18n()
 
+const versionName = browser.runtime.getManifest().version_name || browser.runtime.getManifest().version
+
 interface OpenAPIConfig extends BaseType.OpenAPIConfig {
 }
 
@@ -399,6 +401,53 @@ function handleConnectionTest() {
           </NButton>
         </NFormItem>
       </NForm>
+    </NCard>
+
+    <NCard style="border-radius: 1rem;margin-top: 10px;">
+      <template #header>
+        {{ t('about.title') }}
+      </template>
+
+      <div class="flex flex-col items-center gap-1 py-4">
+        <!-- <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#4EB4BC] to-[#2d8b92] text-2xl font-bold text-white shadow-md">
+          S
+        </div> -->
+        <div class="mt-2 text-base font-semibold">
+          Sun-Panel <span class="text-sm font-normal text-slate-400">( For Browser Extension )</span>
+        </div>
+        <div class="text-xs text-slate-400">
+          {{ t('about.version') }} v{{ versionName }}
+        </div>
+      </div>
+
+      <NDivider style="margin: 0 0 12px;" />
+
+      <div class="flex flex-col gap-3 text-sm">
+        <div class="flex items-center justify-between">
+          <span class="text-slate-500">{{ t('about.officialWebsite') }}</span>
+          <a
+            href="https://doc.sun-panel.top" target="_blank" rel="noopener noreferrer"
+            class="font-medium text-[#4EB4BC] transition-colors hover:text-[#2d8b92] hover:underline"
+          >
+            Sun-Panel.Top
+          </a>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-slate-500">{{ t('about.openSource') }}</span>
+          <a
+            href="https://github.com/hslr-s/sun-panel-browser-extension" target="_blank" rel="noopener noreferrer"
+            class="font-medium text-[#4EB4BC] transition-colors hover:text-[#2d8b92] hover:underline"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+
+      <NDivider style="margin: 12px 0;" />
+
+      <div class="text-center text-xs leading-5 text-slate-400">
+        <a target="_blank" href="https://doc.sun-panel.top/openapi/v1">{{ t('about.openApiNote') }}</a>
+      </div>
     </NCard>
   </div>
 </template>
