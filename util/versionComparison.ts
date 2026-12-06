@@ -1,17 +1,18 @@
 type Version = string
 
 function compareVersions(version1: Version, version2: Version): -1 | 0 | 1 {
+  const toNumber = (part: string) => {
+    // 去掉段首的非数字前缀（如 OpenAPI V2 返回的 "v2.0.2"），再忽略后缀
+    return Number.parseInt(part.replace(/^\D*/, '').split(/[a-z]/i)[0], 10)
+  }
+
   // 将版本号拆分成数组，并去除非数字部分
-  const parts1 = version1.split('.').map((part) => {
-    return part.split(/[a-z]/i)[0] // 忽略非数字部分
-  })
-  const parts2 = version2.split('.').map((part) => {
-    return part.split(/[a-z]/i)[0] // 忽略非数字部分
-  })
+  const parts1 = version1.split('.')
+  const parts2 = version2.split('.')
 
   // 将拆分后的字符串数组转换为数字数组
-  const nums1 = parts1.map(part => Number.parseInt(part, 10))
-  const nums2 = parts2.map(part => Number.parseInt(part, 10))
+  const nums1 = parts1.map(toNumber)
+  const nums2 = parts2.map(toNumber)
 
   // 确保两个版本号数组长度相同
   const maxLength = Math.max(nums1.length, nums2.length)

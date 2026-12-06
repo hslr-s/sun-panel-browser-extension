@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import type { FormInst, FormItemRule } from 'naive-ui'
 import { NAlert, NButton, NCard, NCheckbox, NFlex, NForm, NFormItem, NImage, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
 import { Refresh as RefreshIcon } from '@vicons/ionicons5'
@@ -13,12 +13,12 @@ import { getSunPanelVersion } from '@/api'
 import { createV2ItemCard, getV2ItemCardGroups, getV2Version, uploadV2GalleryFile } from '@/api/v2'
 import type { V2CreateItemCardPayload } from '@/api/v2'
 import type { ApiVersion } from '@/util/openApi'
-import { downloadIconAsFile, normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
+import { downloadIconAsFile, getNonProRateLimit, isRateLimitReason, normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
 defineProps({
   msg: String,
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 interface OpenAPIConfig {
   host: string
@@ -43,9 +43,14 @@ interface ListResp<T> {
 }
 
 type PopupErrorKey = 'popup.tokenInvalid' | 'popup.iconDownloadFail' | 'popup.iconUploadFail' | 'popup.saveCardFail'
+type RateLimitScene = 'icon' | 'card'
 
-/** 标题最多 20 个字符，超出直接截断 */
+/** 标题上限 20 个字符，超长时校验拦截保存（不截断） */
 const TITLE_MAX_LENGTH = 20
+
+const PRO_PURCHASE_URL = 'https://pro.sun-panel.top'
+
+const OPENAPI_DOC_HOST = 'https://doc.sun-panel.top'
 
 const formRef = ref<FormInst | null>(null)
 const ms = createDiscreteApi(['message'])
@@ -76,6 +81,12 @@ const formValue = ref({
 })
 
 const isV2 = computed(() => apiVersion.value === 'v2')
+
+// 官方 API 文档：V2 文档尚未发布到文档站（/zh_cn/openapi/v2/ 目前 404），先统一指向已发布的 V1 文档
+const openApiDocUrl = computed(() => {
+  const isZh = locale.value.toLowerCase().startsWith('zh')
+  return `${OPENAPI_DOC_HOST}${isZh ? '/zh_cn' : ''}/openapi/v1/`
+})
 const minSupportedVersion = computed(() => (isV2.value ? '2.0.3' : '1.7.0'))
 const isVersionSupported = computed(() => {
   return sunPanelVersion.value !== '' && supportedSunPanelVersion(minSupportedVersion.value, sunPanelVersion.value)
@@ -291,21 +302,101 @@ function handleSelectIcon(icon: ImageListItem) {
   }
 }
 
-function showV2Error(err: unknown, fallbackKey: PopupErrorKey) {
+/** 限流提示：文案 + 购买 PRO 链接（点击在新标签页打开） */
+function renderRateLimitMessage(text: string) {
+  return () => h('div', { style: 'line-height:1.6;' }, [
+    h('div', text),
+    h(
+      'a',
+      {
+        href: PRO_PURCHASE_URL,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        style: 'color:#2080f0;text-decoration:underline;cursor:pointer;',
+      },
+      t('popup.buyPro'),
+    ),
+  ])
+}
+
+/**
+ * 把服务端给的秒数按量级换成更好读的文案：
+ * <60 秒显示秒，<60 分钟显示分钟，再往上显示小时+分钟（都向上取整，避免提前重试又失败）
+ */
+function buildRetryTip(retryAfter?: number) {
+  if (!retryAfter || retryAfter <= 0)
+    return t('popup.retryLater')
+
+  const totalSeconds = Math.ceil(retryAfter)
+  if (totalSeconds < 60)
+    return t('popup.retryInSeconds', { seconds: totalSeconds })
+
+  const totalMinutes = Math.ceil(totalSeconds / 60)
+  if (totalMinutes < 60)
+    return t('popup.retryInMinutes', { minutes: totalMinutes })
+
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes === 0
+    ? t('popup.retryInHoursOnly', { hours })
+    : t('popup.retryInHours', { hours, minutes })
+}
+
+/** 临时：预览限流提示样式，确认效果后连同模板里的按钮一起删除 */
+function handlePreviewRateLimitTip() {
+  const rateLimit = getNonProRateLimit('GALLERY_UPLOAD_RATE_LIMIT_NON_PRO')
+  const text = t('popup.rateLimit', {
+    action: t('popup.rateLimitActionCard'),
+    window: rateLimit?.windowMinutes ?? 30,
+    limit: rateLimit?.limit ?? 10,
+    retryTip: buildRetryTip(1200),
+  })
+  ms.message.error(renderRateLimitMessage(text), { duration: 10000, closable: true })
+}
+
+function showV2Error(err: unknown, fallbackKey: PopupErrorKey, scene: RateLimitScene) {
   console.error(err)
-  if (err instanceof OpenApiV2Error) {
-    if (err.reason === 'UNAUTHENTICATED') {
-      ms.message.error(t('popup.tokenInvalid'))
-      return
-    }
-    if (err.reason === 'GALLERY_UPLOAD_RATE_LIMIT_NON_PRO') {
-      ms.message.error(t('popup.iconUploadRateLimit'))
-      return
-    }
-    ms.message.error(`${t(fallbackKey)} (${err.reason})`)
+  if (!(err instanceof OpenApiV2Error)) {
+    ms.message.error(t(fallbackKey))
     return
   }
-  ms.message.error(t(fallbackKey))
+
+  if (err.reason === 'UNAUTHENTICATED') {
+    ms.message.error(t('popup.tokenInvalid'))
+    return
+  }
+
+  // 限流：reason 后缀匹配 + 429 兜底，额度数字来自 util/openApi.ts 的 NON_PRO_RATE_LIMITS
+  if (err.status === 429 || isRateLimitReason(err.reason)) {
+    const action = scene === 'icon' ? t('popup.rateLimitActionIcon') : t('popup.rateLimitActionCard')
+    const retryTip = buildRetryTip(err.retryAfter)
+    const rateLimit = getNonProRateLimit(err.reason)
+    const text = rateLimit
+      ? t('popup.rateLimit', { action, window: rateLimit.windowMinutes, limit: rateLimit.limit, retryTip })
+      : t('popup.rateLimitNoDetail', { action, retryTip })
+    // 限流提示多留一会儿，方便点击购买 PRO 链接
+    ms.message.error(renderRateLimitMessage(text), { duration: 10000, closable: true })
+    return
+  }
+
+  if (err.reason === 'UNSUPPORTED_FILE_FORMAT') {
+    ms.message.error(t('popup.iconFormatUnsupported'))
+    return
+  }
+
+  if (err.reason === 'PRO_LICENSE_REQUIRED' || err.reason === 'PERMISSION_DENIED') {
+    ms.message.error(t('popup.proRequired'))
+    return
+  }
+
+  if (err.reason === 'VALIDATION_FAILED' && err.violations?.length) {
+    const violation = err.violations[0]
+    const field = violation.field ? `${violation.field}: ` : ''
+    ms.message.error(`${t(fallbackKey)} ${field}${violation.detail || violation.reason || ''}`.trim())
+    return
+  }
+
+  ms.message.error(`${t(fallbackKey)} (${err.reason})`)
 }
 
 /** V1：单次 item/create，图标由服务端按 isSaveIcon 处理 */
@@ -372,7 +463,7 @@ async function submitV2() {
       loadingMessage.destroy()
       loadingMessage = null
       isSumitLoading.value = false
-      showV2Error(err, 'popup.iconUploadFail')
+      showV2Error(err, 'popup.iconUploadFail', 'icon')
       return
     }
 
@@ -405,7 +496,7 @@ async function submitV2() {
     isSaveSuccess.value = true // 保存成功禁止再次保存
   }
   catch (err) {
-    showV2Error(err, 'popup.saveCardFail')
+    showV2Error(err, 'popup.saveCardFail', 'card')
   }
   finally {
     isSumitLoading.value = false
@@ -492,7 +583,15 @@ onMounted(async () => {
 
       <STip class="mx-2 flex items-center">
         <div class="max-w-[200px]">
-          {{ t('popup.functionDescription') }}
+          <div>{{ t('popup.functionDescription') }}</div>
+          <i18n-t keypath="popup.openApiPowered" tag="div" class="mt-1">
+            <template #openapi>
+              <a
+                :href="openApiDocUrl" target="_blank" rel="noopener noreferrer"
+                class="text-[#2080f0] underline"
+              >OpenAPI</a>
+            </template>
+          </i18n-t>
         </div>
       </STip>
 
@@ -650,6 +749,11 @@ onMounted(async () => {
         @click="handleSave"
       >
         {{ t('common.save') }}
+      </NButton>
+
+      <!-- 临时预览按钮：确认限流提示效果后删除 -->
+      <NButton size="tiny" dashed style="width: 100%; margin-top: 8px;" @click="handlePreviewRateLimitTip">
+        预览限流提示（临时）
       </NButton>
     </NForm>
   </NCard>
