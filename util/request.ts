@@ -13,12 +13,7 @@ interface PostResponse<T> {
   data: T
 }
 
-interface OpenAPIConfig {
-  host: string
-  token: string
-}
-
-let openApiConfig: OpenAPIConfig = {
+let openApiConfig: BaseType.OpenAPIConfig = {
   host: '',
   token: '',
 }
@@ -59,9 +54,9 @@ export async function postRequest<T>({ url, headers = {}, data }: RequestParam):
 }
 
 async function getOpenApiConfig() {
-  await storage.getItem<OpenAPIConfig>('local:openAPIConfig').then((cfg) => {
+  await storage.getItem<BaseType.OpenAPIConfig>('local:openAPIConfig').then((cfg) => {
     if (cfg) {
-      openApiConfig = cfg as OpenAPIConfig
+      openApiConfig = cfg
     }
   })
 }
@@ -82,10 +77,7 @@ export async function postOpenApiRequest<T>({ url, headers = {}, data }: Request
 // V2 与 V1 差异：Bearer 认证、GET/POST 语义、响应体不带 code/msg/data 包装，
 // 错误响应为 application/problem+json（含 reason/status/detail）。
 
-export interface OpenApiV2Config {
-  host: string
-  token: string
-}
+export type OpenApiV2Config = BaseType.OpenAPIConfig
 
 export interface OpenApiV2Violation {
   field?: string

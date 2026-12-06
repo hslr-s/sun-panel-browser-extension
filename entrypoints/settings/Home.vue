@@ -215,26 +215,14 @@ function handleConnectionTest() {
   connectionTestResult.value = null
   isConnectionTesting.value = true
 
-  if (apiVersion === 'v2') {
-    getV2Version({ host, token: openApiFormValue.value.token }).then((data) => {
-      const version = (data.version || '').replace(/^v/i, '')
-      connectionTestResult.value = {
-        type: 'success',
-        text: t('settings.connectionTestSuccess', { version: `v${version}`, versionCode: data.versionCode ?? '-' }),
-      }
-    }).catch((err) => {
-      connectionTestResult.value = { type: 'error', text: t('common.connectionTestFail') }
-      console.error(err)
-    }).finally(() => {
-      isConnectionTesting.value = false
-    })
-    return
-  }
+  const promise = apiVersion === 'v2'
+    ? getV2Version({ host, token: openApiFormValue.value.token }).then(data => ({ version: data.version, versionCode: data.versionCode }))
+    : getSunPanelVersion<SunPanelVersion.Info>(host, openApiFormValue.value.token).then(({ data }) => ({ version: data.version, versionCode: data.versionCode }))
 
-  getSunPanelVersion<SunPanelVersion.Info>(host, openApiFormValue.value.token).then(({ data }) => {
+  promise.then(({ version, versionCode }) => {
     connectionTestResult.value = {
       type: 'success',
-      text: t('settings.connectionTestSuccess', { version: `v${data.version}`, versionCode: data.versionCode }),
+      text: t('settings.connectionTestSuccess', { version: `v${(version || '').replace(/^v/i, '')}`, versionCode: versionCode ?? '-' }),
     }
   }).catch((err) => {
     connectionTestResult.value = { type: 'error', text: t('common.connectionTestFail') }

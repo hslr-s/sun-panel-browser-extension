@@ -2,7 +2,6 @@
 import { computed, h, onMounted, ref } from 'vue'
 import type { FormInst, FormItemRule } from 'naive-ui'
 import { NAlert, NButton, NCard, NCheckbox, NFlex, NForm, NFormItem, NImage, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
-import { Refresh as RefreshIcon } from '@vicons/ionicons5'
 import * as cheerio from 'cheerio'
 import { isValidHttpUrl } from '@/util/verifyRules'
 import { STip } from '@/components'
@@ -20,11 +19,7 @@ defineProps({
 })
 const { t, locale } = useI18n()
 
-interface OpenAPIConfig {
-  host: string
-  token: string
-  apiVersion?: ApiVersion
-}
+type OpenAPIConfig = BaseType.OpenAPIConfig
 
 interface ImageListItem {
   iconUrl: string
@@ -176,6 +171,13 @@ async function getUrl() {
   })
 }
 
+function applyItemGroupList(list: ItemGroupListItem[]) {
+  itemGroupList.value = list
+  if (list.length > 0) {
+    formValue.value.itemGroupID = list[0].itemGroupID
+  }
+}
+
 async function getItemGroupList() {
   const url = `${removeTrailingSlash(openApiConfig.value.host)}/itemGroup/getList`
   await postRequest<ListResp<ItemGroupListItem[]>>({
@@ -183,10 +185,7 @@ async function getItemGroupList() {
     headers: { token: openApiConfig.value.token },
     data: {},
   }).then(({ data }) => {
-    itemGroupList.value = data.list
-    if (data.list.length > 0) {
-      formValue.value.itemGroupID = data.list[0].itemGroupID
-    }
+    applyItemGroupList(data.list)
   }).catch((res) => {
     if (res.code === 1000) {
       ms.message.error(t('popup.tokenInvalid'))
@@ -199,10 +198,7 @@ async function getItemGroupList() {
 async function getItemGroupListV2() {
   try {
     const list = await getV2ItemCardGroups(getV2Config())
-    itemGroupList.value = list || []
-    if (itemGroupList.value.length > 0) {
-      formValue.value.itemGroupID = itemGroupList.value[0].itemGroupID
-    }
+    applyItemGroupList(list || [])
   }
   catch (err) {
     console.error(err)
@@ -210,7 +206,7 @@ async function getItemGroupListV2() {
       ms.message.error(t('popup.tokenInvalid'))
       return
     }
-    ms.message.error(`${t('popup.tokenInvalid')}-2000`)
+    ms.message.error(t('popup.loadGroupFail'))
   }
 }
 
@@ -236,12 +232,35 @@ function getIcoLinks(html: string): string[] {
   return links
 }
 
+/** 只读取页面头部的前 N 字节，足够解析 <link rel="icon">，避免下载整页大文档 */
+const MAX_HTML_BYTES = 256 * 1024
+
 async function fetchWebsiteSource(url: string) {
   try {
     const response = await fetch(url)
-    const html = await response.text()
-    // console.log(html)
-    return html
+    if (!response.body)
+      return await response.text()
+
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let received = 0
+
+    while (received < MAX_HTML_BYTES) {
+      const { done, value } = await reader.read()
+      if (done)
+        break
+      chunks.push(value)
+      received += value.length
+    }
+    reader.cancel()
+
+    const buffer = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+    let offset = 0
+    for (const chunk of chunks) {
+      buffer.set(chunk, offset)
+      offset += chunk.length
+    }
+    return new TextDecoder().decode(buffer)
   }
   catch (error) {
     console.error('Error fetching website source:', error)
@@ -266,6 +285,11 @@ async function getIconAndUrl() {
   webSiteIcons.value = []
   // currentUrl.value = 'http://192.168.3.41/cgi-bin/luci/'
   formValue.value.url = currentUrl.value
+
+  // 非 http(s) 页面（chrome://、about: 等）无法抓取图标，直接结束，避免无效请求和 URL 解析报错
+  if (!isValidHttpUrl(currentUrl.value))
+    return
+
   fetchWebsiteSource(currentUrl.value).then((html) => {
     if (html) {
       const icons = getIcoLinks(html || '')
@@ -551,23 +575,25 @@ async function refreshV2Info() {
 onMounted(async () => {
   await storage.getItem<OpenAPIConfig>('local:openAPIConfig').then((cfg) => {
     if (cfg) {
-      openApiConfig.value = cfg as OpenAPIConfig
+      openApiConfig.value = cfg
     }
   })
 
   apiVersion.value = resolveApiVersion(openApiConfig.value)
 
-  if (isV2.value) {
-    refreshV2Info()
-  }
-  else {
-    // console.log(openApiConfig.value.host)
-    getSunPanelVersion<SunPanelVersion.Info>().then(({ data }) => {
-      sunPanelVersion.value = data.version
-      if (supportedSunPanelVersion('1.7.0', data.version)) {
-        getItemGroupList()
-      }
-    })
+  // 未配置 OpenAPI 时不发探测请求（避免空 host 的相对请求失败刷错误日志）
+  if (isOpenApiConfigured.value) {
+    if (isV2.value) {
+      refreshV2Info()
+    }
+    else {
+      getSunPanelVersion<SunPanelVersion.Info>().then(({ data }) => {
+        sunPanelVersion.value = data.version
+        if (supportedSunPanelVersion('1.7.0', data.version)) {
+          getItemGroupList()
+        }
+      })
+    }
   }
 
   getIconAndUrl()

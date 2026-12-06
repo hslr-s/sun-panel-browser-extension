@@ -104,6 +104,7 @@
     "goSet": "Go to settings",
     "uploadLog": "Change log",
     "tokenInvalid": "Token is invalid or expired",
+    "loadGroupFail": "Failed to load groups, please retry later.",
     "addCurrentSiteToSunPanel": "Add this site to Sun-Panel",
     "lanAddress": "LAN address",
     "iconObtained": "Obtained icons",

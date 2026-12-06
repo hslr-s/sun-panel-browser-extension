@@ -137,7 +137,7 @@ typings/                 # global namespace 类型（BaseType / SunPanelVersion�
 | 探版本（V1） | `getSunPanelVersion<SunPanelVersion.Info>()` | 不带参数 → 走 `postOpenApiRequest`（全局配置）；≥1.7.0 才启用分组/图标保存 |
 | 探版本（V2） | `refreshV2Info()` | `GET /openapi/v2/version`；≥2.0.3 才启用表单，失败时 `v2CheckFailed=true` 显示顶部警告并禁用保存 |
 | 取当前页 | `getUrl()` | `browser.tabs.query({active:true,currentWindow:true})` 取 url/title |
-| 抓图标 | `fetchWebsiteSource` + `getIcoLinks` + `parseIconUrl` | 用 cheerio 解析 `link[rel="icon"|"shortcut icon"]`，相对路径转绝对；没有则回退 `{origin}/favicon.ico` |
+| 抓图标 | `fetchWebsiteSource` + `getIcoLinks` + `parseIconUrl` | 用 cheerio 解析 `link[rel="icon"|"shortcut icon"]`，相对路径转绝对；没有则回退 `{origin}/favicon.ico`。`fetchWebsiteSource` 只流式读取前 256KB（`MAX_HTML_BYTES`）即取消，非 http(s) 页直接跳过 |
 | 取分组（V1） | `getItemGroupList()` | `POST {host}/itemGroup/getList`，`code===1000` 判定 token 失效 |
 | 取分组（V2） | `getItemGroupListV2()` | `GET /openapi/v2/itemCardGroups`，返回数组；空数组时 `itemGroupID=0`（不传该字段，落默认分组） |
 | 图标上传（V2） | `downloadIconAsFile()` + `uploadV2GalleryFile()` | 勾选"同时保存图标文件"时：先 fetch 图标成 `File` → `POST /openapi/v2/gallery/uploads`（`type=2`）→ 拿 `fileUrl` |
@@ -268,3 +268,4 @@ V2 的失败策略（已与用户确认）：图标**下载失败或上传失败
 21. **分支命名**：Git 不允许同时存在 `refs/heads/dev` 与 `refs/heads/dev/0.1.7`，所以本版本分支叫 `v0.1.7`，不要尝试创建 `dev/0.1.7`。
 22. **非 PRO 限流文案的额度是配置项**：数字集中在 `util/openApi.ts` 的 `NON_PRO_RATE_LIMITS`（key 为错误 `reason`，值为 `{limit, windowMinutes}`），服务端调整频率时只改数字，提示逻辑不用动。判断限流用 `status === 429 || isRateLimitReason(reason)`（后者匹配 `_RATE_LIMIT_NON_PRO` 后缀，抗服务端改名）；`NON_PRO_RATE_LIMITS` 里找不到对应 key 时降级为不带次数的通用文案。等待时间来自服务端 `retryAfter`（秒），由 `buildRetryTip()` 向上取整后按量级换文案：`<60s` 显示秒、`<60min` 显示分钟、再往上显示「X 小时 Y 分钟」；没有 `retryAfter` 时显示「请稍后再试」。
 23. **V2 错误映射在 `components/Home.vue: showV2Error()`**：`UNAUTHENTICATED` → token 失效；限流 → 带额度/`retryAfter` 的提示（通过 `renderRateLimitMessage()` 渲染，附「购买 PRO」链接 `https://pro.sun-panel.top`，toast 延长到 10s 且可手动关闭）；`UNSUPPORTED_FILE_FORMAT` → 换图标提示；`PRO_LICENSE_REQUIRED`/`PERMISSION_DENIED` → PRO/管理员权限提示；`VALIDATION_FAILED` 优先展示 `violations[0]`；其余兜底拼 `reason`。新增 reason 时加一条分支即可。
+24. **未配置 OpenAPI 时不发探测请求**：弹窗 `onMounted` 里 `isOpenApiConfigured` 为 false 时跳过版本探测（V1/V2 都一样），避免空 host 的相对请求失败刷错误日志。
