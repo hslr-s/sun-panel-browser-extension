@@ -191,7 +191,7 @@ async function getItemGroupList() {
       ms.message.error(t('popup.tokenInvalid'))
       return
     }
-    ms.message.error(`${t('popup.tokenInvalid')}-2000`)
+    ms.message.error(t('popup.loadGroupFail'))
   })
 }
 
@@ -450,7 +450,12 @@ async function submitV1() {
       ms.message.error(t('popup.tokenInvalid'))
       return
     }
-    ms.message.error(`error: ${res.msg}`)
+    // 勾选“同时保存图标”时图标由服务端下载，下载失败是最常见原因，给出针对性提示；其余统一提示保存失败
+    if (formValue.value.isSaveIcon) {
+      ms.message.error(t('popup.iconDownloadFail'))
+      return
+    }
+    ms.message.error(t('popup.saveCardFail'))
   })
 
   isSumitLoading.value = false
