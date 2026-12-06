@@ -1,23 +1,29 @@
 <script lang="ts" setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import type { FormInst, FormItemRule } from 'naive-ui'
-import { NAlert, NButton, NCard, NCheckbox, NFlex, NForm, NFormItem, NImage, NInput, NSelect, createDiscreteApi } from 'naive-ui'
+import { NAlert, NButton, NCard, NCheckbox, NFlex, NForm, NFormItem, NImage, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
 import { Refresh as RefreshIcon } from '@vicons/ionicons5'
 import * as cheerio from 'cheerio'
 import { isValidHttpUrl } from '@/util/verifyRules'
 import { STip } from '@/components'
-import { postRequest } from '@/util/request'
+import { OpenApiV2Error, postRequest } from '@/util/request'
 import { supportedSunPanelVersion } from '@/util/versionComparison'
 import { removeTrailingSlash } from '@/util/cmn'
 import { getSunPanelVersion } from '@/api'
+import { createV2ItemCard, getV2ItemCardGroups, getV2Version, uploadV2GalleryFile } from '@/api/v2'
+import type { V2CreateItemCardPayload } from '@/api/v2'
+import type { ApiVersion } from '@/util/openApi'
+import { downloadIconAsFile, normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
 defineProps({
   msg: String,
 })
 const { t } = useI18n()
+
 interface OpenAPIConfig {
   host: string
   token: string
+  apiVersion?: ApiVersion
 }
 
 interface ImageListItem {
@@ -26,7 +32,7 @@ interface ImageListItem {
 }
 
 interface ItemGroupListItem {
-  onlyName: string
+  onlyName?: string
   title: string
   itemGroupID: number
 }
@@ -36,6 +42,11 @@ interface ListResp<T> {
   count: number
 }
 
+type PopupErrorKey = 'popup.tokenInvalid' | 'popup.iconDownloadFail' | 'popup.iconUploadFail' | 'popup.saveCardFail'
+
+/** 标题最多 20 个字符，超出直接截断 */
+const TITLE_MAX_LENGTH = 20
+
 const formRef = ref<FormInst | null>(null)
 const ms = createDiscreteApi(['message'])
 const currentUrl = ref('')
@@ -44,6 +55,8 @@ const isSumitLoading = ref(false)
 const isSaveSuccess = ref(false)
 const itemGroupList = ref<ItemGroupListItem[]>([])
 const sunPanelVersion = ref('')
+const apiVersion = ref<ApiVersion>('v2')
+const v2CheckFailed = ref(false)
 const openApiConfig = ref<OpenAPIConfig>({
   host: '',
   token: '',
@@ -56,7 +69,35 @@ const formValue = ref({
   description: '',
   itemGroupID: 0,
   isSaveIcon: true,
+  // cardSize: 1=1×1，2=1×2，4=2×2（OpenAPI V2 字段）
+  cardSize: 1,
+  // 1×2 默认隐藏标题，其他尺寸默认显示；切换尺寸时按默认值覆盖，之后用户可自行修改
+  showTitle: true,
 })
+
+const isV2 = computed(() => apiVersion.value === 'v2')
+const minSupportedVersion = computed(() => (isV2.value ? '2.0.3' : '1.7.0'))
+const isVersionSupported = computed(() => {
+  return sunPanelVersion.value !== '' && supportedSunPanelVersion(minSupportedVersion.value, sunPanelVersion.value)
+})
+const isOpenApiConfigured = computed(() => openApiConfig.value.host !== '' && openApiConfig.value.token !== '')
+const isSaveDisabled = computed(() => {
+  if (isSaveSuccess.value || !isOpenApiConfigured.value)
+    return true
+  // V2 依赖 Sun-Panel v2.0.3+，探测失败时不允许提交
+  return isV2.value && (!isVersionSupported.value)
+})
+
+const cardSizeOptions = [
+  { label: '1×1', value: 1 },
+  { label: '1×2', value: 2 },
+  { label: '2×2', value: 4 },
+]
+
+/** 切换尺寸时重置标题显隐：1×2 默认隐藏标题，其他尺寸默认显示 */
+function handleChangeCardSize(value: number) {
+  formValue.value.showTitle = value !== 2
+}
 
 const rules = {
   url: [
@@ -81,8 +122,8 @@ const rules = {
       trigger: ['blur'],
     },
     {
-      max: 20,
-      message: t('form.maxLimit', { length: 20 }),
+      max: TITLE_MAX_LENGTH,
+      message: t('form.maxLimit', { length: TITLE_MAX_LENGTH }),
       trigger: ['input', 'blur'],
     },
   ],
@@ -100,6 +141,13 @@ const rules = {
       return value === '' || isValidHttpUrl(value)
     },
   },
+}
+
+function getV2Config() {
+  return {
+    host: normalizeOpenApiHost(openApiConfig.value.host, 'v2'),
+    token: openApiConfig.value.token,
+  }
 }
 
 function handleSetting() {
@@ -135,6 +183,24 @@ async function getItemGroupList() {
     }
     ms.message.error(`${t('popup.tokenInvalid')}-2000`)
   })
+}
+
+async function getItemGroupListV2() {
+  try {
+    const list = await getV2ItemCardGroups(getV2Config())
+    itemGroupList.value = list || []
+    if (itemGroupList.value.length > 0) {
+      formValue.value.itemGroupID = itemGroupList.value[0].itemGroupID
+    }
+  }
+  catch (err) {
+    console.error(err)
+    if (err instanceof OpenApiV2Error && err.reason === 'UNAUTHENTICATED') {
+      ms.message.error(t('popup.tokenInvalid'))
+      return
+    }
+    ms.message.error(`${t('popup.tokenInvalid')}-2000`)
+  }
 }
 
 function getIcoLinks(html: string): string[] {
@@ -225,14 +291,42 @@ function handleSelectIcon(icon: ImageListItem) {
   }
 }
 
-async function submit() {
+function showV2Error(err: unknown, fallbackKey: PopupErrorKey) {
+  console.error(err)
+  if (err instanceof OpenApiV2Error) {
+    if (err.reason === 'UNAUTHENTICATED') {
+      ms.message.error(t('popup.tokenInvalid'))
+      return
+    }
+    if (err.reason === 'GALLERY_UPLOAD_RATE_LIMIT_NON_PRO') {
+      ms.message.error(t('popup.iconUploadRateLimit'))
+      return
+    }
+    ms.message.error(`${t(fallbackKey)} (${err.reason})`)
+    return
+  }
+  ms.message.error(t(fallbackKey))
+}
+
+/** V1：单次 item/create，图标由服务端按 isSaveIcon 处理 */
+async function submitV1() {
   // 没有找到图标使用默认图标
   const url = `${removeTrailingSlash(openApiConfig.value.host)}/item/create`
+  // cardSize / showTitle 是 V2 字段，V1 请求体保持原样不携带
+  const v1FormValue = {
+    title: formValue.value.title,
+    url: formValue.value.url,
+    lanUrl: formValue.value.lanUrl,
+    iconUrl: formValue.value.iconUrl,
+    description: formValue.value.description,
+    itemGroupID: formValue.value.itemGroupID,
+    isSaveIcon: formValue.value.isSaveIcon,
+  }
   isSumitLoading.value = true
   await postRequest({
     url,
     headers: { token: openApiConfig.value.token },
-    data: formValue.value,
+    data: v1FormValue,
   }).then(() => {
     ms.message.success(t('common.saveSuccess'))
     isSaveSuccess.value = true // 保存成功禁止再次保存
@@ -247,6 +341,85 @@ async function submit() {
   isSumitLoading.value = false
 }
 
+/** V2：先下载并上传图标到私有图库，拿到 fileUrl 后再创建卡片 */
+async function submitV2() {
+  isSumitLoading.value = true
+  const config = getV2Config()
+  let iconSrc = formValue.value.iconUrl
+  let loadingMessage: { destroy: () => void } | null = null
+
+  if (formValue.value.isSaveIcon) {
+    loadingMessage = ms.message.loading(t('popup.iconUploading'), { duration: 0 })
+
+    let iconFile: File
+    try {
+      iconFile = await downloadIconAsFile(formValue.value.iconUrl)
+    }
+    catch (err) {
+      console.error(err)
+      loadingMessage.destroy()
+      loadingMessage = null
+      isSumitLoading.value = false
+      ms.message.error(t('popup.iconDownloadFail'))
+      return
+    }
+
+    try {
+      const { fileUrl } = await uploadV2GalleryFile(config, iconFile)
+      iconSrc = fileUrl
+    }
+    catch (err) {
+      loadingMessage.destroy()
+      loadingMessage = null
+      isSumitLoading.value = false
+      showV2Error(err, 'popup.iconUploadFail')
+      return
+    }
+
+    loadingMessage.destroy()
+    loadingMessage = null
+  }
+
+  const payload: V2CreateItemCardPayload = {
+    title: formValue.value.title,
+    url: formValue.value.url,
+    lanUrl: formValue.value.lanUrl,
+    description: formValue.value.description,
+    icon: {
+      type: 2,
+      src: iconSrc,
+      text: '',
+      svgShrink: false,
+    },
+    cardSize: formValue.value.cardSize,
+    showTitle: formValue.value.showTitle,
+  }
+  // itemGroupID 为 0 时不传，交给服务端放进默认分组
+  if (formValue.value.itemGroupID) {
+    payload.itemGroupID = formValue.value.itemGroupID
+  }
+
+  try {
+    await createV2ItemCard(config, payload)
+    ms.message.success(t('common.saveSuccess'))
+    isSaveSuccess.value = true // 保存成功禁止再次保存
+  }
+  catch (err) {
+    showV2Error(err, 'popup.saveCardFail')
+  }
+  finally {
+    isSumitLoading.value = false
+  }
+}
+
+async function submit() {
+  if (isV2.value) {
+    await submitV2()
+    return
+  }
+  await submitV1()
+}
+
 function handleSave(e: MouseEvent) {
   e.preventDefault()
   formRef.value?.validate((errors) => {
@@ -255,9 +428,33 @@ function handleSave(e: MouseEvent) {
     }
     else {
       console.error(errors)
+      // 标题超长单独提示，明确告诉用户需要改到 20 个字符以内
+      if (formValue.value.title.length > TITLE_MAX_LENGTH) {
+        ms.message.error(t('form.maxLimit', { length: TITLE_MAX_LENGTH }))
+        return
+      }
       ms.message.error(t('form.error'))
     }
   })
+}
+
+async function refreshV2Info() {
+  try {
+    const data = await getV2Version(getV2Config())
+    sunPanelVersion.value = data.version || ''
+    v2CheckFailed.value = !isVersionSupported.value
+    if (isVersionSupported.value) {
+      await getItemGroupListV2()
+    }
+  }
+  catch (err) {
+    console.error(err)
+    sunPanelVersion.value = ''
+    v2CheckFailed.value = true
+    if (err instanceof OpenApiV2Error && err.reason === 'UNAUTHENTICATED') {
+      ms.message.error(t('popup.tokenInvalid'))
+    }
+  }
 }
 
 onMounted(async () => {
@@ -267,13 +464,20 @@ onMounted(async () => {
     }
   })
 
-  // console.log(openApiConfig.value.host)
-  getSunPanelVersion<SunPanelVersion.Info>().then(({ data }) => {
-    sunPanelVersion.value = data.version
-    if (supportedSunPanelVersion('1.7.0', data.version)) {
-      getItemGroupList()
-    }
-  })
+  apiVersion.value = resolveApiVersion(openApiConfig.value)
+
+  if (isV2.value) {
+    refreshV2Info()
+  }
+  else {
+    // console.log(openApiConfig.value.host)
+    getSunPanelVersion<SunPanelVersion.Info>().then(({ data }) => {
+      sunPanelVersion.value = data.version
+      if (supportedSunPanelVersion('1.7.0', data.version)) {
+        getItemGroupList()
+      }
+    })
+  }
 
   getIconAndUrl()
 })
@@ -292,6 +496,10 @@ onMounted(async () => {
         </div>
       </STip>
 
+      <span class="ml-auto text-xs font-normal text-zinc-400">
+        OpenAPI {{ apiVersion.toUpperCase() }}
+      </span>
+
       <!-- <NButton size="tiny" type="info" ghost circle @click="getIconAndUrl">
         <template #icon>
           <RefreshIcon />
@@ -300,8 +508,17 @@ onMounted(async () => {
     </div>
   </div>
 
-  <NAlert v-if="openApiConfig.host === '' || openApiConfig.token === ''" type="error" class="my-2" size="small">
+  <NAlert v-if="!isOpenApiConfigured" type="error" class="my-2" size="small">
     {{ t('popup.noSetOpenAPIUrl') }}
+    <div class="text-[blue] cursor-pointer" @click="handleSetting">
+      {{ t('popup.goSet') }}
+    </div>
+  </NAlert>
+
+  <NAlert v-else-if="isV2 && v2CheckFailed" type="warning" class="my-2" size="small">
+    <div>
+      {{ t('popup.apiV2NotReady', { version: 'v2.0.3' }) }}
+    </div>
     <div class="text-[blue] cursor-pointer" @click="handleSetting">
       {{ t('popup.goSet') }}
     </div>
@@ -314,22 +531,48 @@ onMounted(async () => {
           <NFlex>
             {{ t('popup.itemGroup') }}
             <STip
-              v-if="sunPanelVersion === '' || !supportedSunPanelVersion('1.7.0', sunPanelVersion)"
+              v-if="!isVersionSupported"
               class="flex items-center text-sm text-orange-600"
             >
               <div class="max-w-[200px]">
-                ({{ t('common.unSupportSunPanelVersionWarning', { version: "v1.7.0" }) }})
-                <br>
-                {{ t('popup.unSupportSunPanelVersionGroupWarning', { version: "v1.7.0" }) }}
+                ({{ t('common.unSupportSunPanelVersionWarning', { version: `v${minSupportedVersion}` }) }})
+                <template v-if="!isV2">
+                  <br>
+                  {{ t('popup.unSupportSunPanelVersionGroupWarning', { version: 'v1.7.0' }) }}
+                </template>
               </div>
             </STip>
           </NFlex>
         </template>
         <NSelect
           v-model:value="formValue.itemGroupID"
-          :disabled="sunPanelVersion === '' || !supportedSunPanelVersion('1.7.0', sunPanelVersion)"
+          :disabled="!isVersionSupported"
           :options="itemGroupList" label-field="title" value-field="itemGroupID"
         />
+      </NFormItem>
+
+      <NFormItem v-if="isV2" path="cardSize">
+        <template #label>
+          <NFlex>
+            {{ t('popup.cardSize') }}
+            <STip class="flex items-center text-sm">
+              <div class="max-w-[200px]">
+                {{ t('popup.cardSizeTip') }}
+              </div>
+            </STip>
+          </NFlex>
+        </template>
+        <NFlex align="center" :size="8" class="w-full">
+          <NSelect
+            v-model:value="formValue.cardSize"
+            style="width: 110px;"
+            :disabled="!isVersionSupported"
+            :options="cardSizeOptions"
+            @update:value="handleChangeCardSize"
+          />
+          <span class="text-zinc-500">{{ t('popup.showTitle') }}</span>
+          <NSwitch v-model:value="formValue.showTitle" :disabled="!isVersionSupported" />
+        </NFlex>
       </NFormItem>
 
       <NFormItem path="iconUrl">
@@ -351,24 +594,26 @@ onMounted(async () => {
           <div class="mt-2">
             <NCheckbox
               v-model:checked="formValue.isSaveIcon"
-              :disabled="sunPanelVersion === '' || !supportedSunPanelVersion('1.7.0', sunPanelVersion)"
+              :disabled="!isVersionSupported"
             >
               <NFlex :gap="2">
                 {{ t('popup.saveIcon') }}
                 <STip class="flex items-center text-sm ">
                   <div class="max-w-[200px]">
-                    {{ t('popup.saveIconFileText', { version: "v1.7.0" }) }}
+                    {{ isV2 ? t('popup.v2SaveIconFileText') : t('popup.saveIconFileText', { version: 'v1.7.0' }) }}
                   </div>
                 </STip>
 
                 <STip
-                  v-if="sunPanelVersion === '' || !supportedSunPanelVersion('1.7.0', sunPanelVersion)"
+                  v-if="!isVersionSupported"
                   class="flex items-center text-sm text-orange-600"
                 >
                   <div class="max-w-[200px]">
-                    ({{ t('common.unSupportSunPanelVersionWarning', { version: "v1.7.0" }) }})
-                    <br>
-                    {{ t('popup.unSupportSunPanelVersionSaveIconWarning', { version: "v1.7.0" }) }}
+                    ({{ t('common.unSupportSunPanelVersionWarning', { version: `v${minSupportedVersion}` }) }})
+                    <template v-if="!isV2">
+                      <br>
+                      {{ t('popup.unSupportSunPanelVersionSaveIconWarning', { version: 'v1.7.0' }) }}
+                    </template>
                   </div>
                 </STip>
               </NFlex>
@@ -380,28 +625,28 @@ onMounted(async () => {
       <NFormItem :label="t('common.title')" path="title">
         <NInput
           v-model:value="formValue.title" size="small"
-          :disabled="openApiConfig.host === '' || openApiConfig.token === ''"
+          :disabled="!isOpenApiConfigured"
         />
       </NFormItem>
 
       <NFormItem :label="t('common.description')" path="description">
         <NInput
           v-model:value="formValue.description"
-          :disabled="openApiConfig.host === '' || openApiConfig.token === ''"
+          :disabled="!isOpenApiConfigured"
         />
       </NFormItem>
 
       <NFormItem :label="t('common.defaultAddress')" path="url">
-        <NInput v-model:value="formValue.url" :disabled="openApiConfig.host === '' || openApiConfig.token === ''" />
+        <NInput v-model:value="formValue.url" :disabled="!isOpenApiConfigured" />
       </NFormItem>
 
       <NFormItem :label="t('popup.lanAddress')" path="lanUrl">
-        <NInput v-model:value="formValue.lanUrl" :disabled="openApiConfig.host === '' || openApiConfig.token === ''" />
+        <NInput v-model:value="formValue.lanUrl" :disabled="!isOpenApiConfigured" />
       </NFormItem>
 
       <NButton
         size="small" type="success" style="width: 100%;"
-        :disabled="isSaveSuccess || openApiConfig.host === '' || openApiConfig.token === ''" :loading="isSumitLoading"
+        :disabled="isSaveDisabled" :loading="isSumitLoading"
         @click="handleSave"
       >
         {{ t('common.save') }}

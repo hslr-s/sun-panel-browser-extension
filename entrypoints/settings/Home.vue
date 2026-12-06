@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { NAlert, NButton, NCard, NDivider, NForm, NFormItem, NH1, NH2, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
 import type { FormInst, FormItemRule } from 'naive-ui'
 import type { Language, Theme } from '@/store/modules/app/helper'
@@ -7,7 +7,9 @@ import { useAppStore } from '@/store'
 import { isValidHttpUrl } from '@/util/verifyRules'
 import { STip } from '@/components'
 import { getSunPanelVersion } from '@/api'
-import { removeTrailingSlash } from '@/util/cmn'
+import { getV2Version } from '@/api/v2'
+import type { ApiVersion } from '@/util/openApi'
+import { normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
 const { t, locale } = useI18n()
 
@@ -22,7 +24,20 @@ const appStore = useAppStore()
 const openApiFormValue = ref<OpenAPIConfig>({
   host: '',
   token: '',
+  apiVersion: 'v2',
 })
+const isConnectionTesting = ref(false)
+const connectionTestResult = ref<{ type: 'success' | 'error', text: string } | null>(null)
+
+const apiVersionOptions = computed<{ label: string, value: ApiVersion }[]>(() => [
+  { label: t('settings.apiVersionV2'), value: 'v2' },
+  { label: t('settings.apiVersionV1'), value: 'v1' },
+])
+
+const isV2Config = computed(() => (openApiFormValue.value.apiVersion || 'v2') === 'v2')
+const openApiGuidePath = computed(() => (isV2Config.value ? t('settings.openAPIV2Path') : t('settings.openAPIV1Path')))
+const openApiMinVersion = computed(() => (isV2Config.value ? 'v2.0.3' : 'v1.4.0'))
+const openApiPathExample = computed(() => `http://192.168.3.100:3002/openapi/${isV2Config.value ? 'v2' : 'v1'}`)
 
 const homePageFormValue = ref<HomePageConfig>({
   url: '',
@@ -97,6 +112,14 @@ watch(() => appStore.language, (value) => {
   languageValue.value = value
 })
 
+// 地址、Token 或版本改动后，上一次的连接测试结果不再有效
+watch(
+  () => [openApiFormValue.value.apiVersion, openApiFormValue.value.host, openApiFormValue.value.token],
+  () => {
+    connectionTestResult.value = null
+  },
+)
+
 function handleUpdatehomePageInIframe(v: boolean) {
   if (v) {
     ms.dialog.warning({
@@ -124,9 +147,18 @@ function getConfig() {
 
   storage.getItem<OpenAPIConfig>('local:openAPIConfig').then((cfg) => {
     if (cfg) {
-      openApiFormValue.value = cfg as OpenAPIConfig
+      openApiFormValue.value = {
+        ...cfg,
+        // 老配置没有版本字段时按 host 推断，保证升级后行为不变
+        apiVersion: resolveApiVersion(cfg),
+      } as OpenAPIConfig
     }
   })
+}
+
+function handleChangeApiVersion(value: ApiVersion) {
+  openApiFormValue.value.apiVersion = value
+  openApiFormValue.value.host = normalizeOpenApiHost(openApiFormValue.value.host, value)
 }
 
 function handleSaveHomePageConfig(e: MouseEvent) {
@@ -151,7 +183,12 @@ function handleSaveOpenAPIConfig(e: MouseEvent) {
   e.preventDefault()
   openApiFormRef.value?.validate((errors) => {
     if (!errors) {
-      storage.setItem('local:openAPIConfig', { ...openApiFormValue.value }).then(() => {
+      const apiVersion = openApiFormValue.value.apiVersion || 'v2'
+      const normalizedHost = normalizeOpenApiHost(openApiFormValue.value.host, apiVersion)
+      const config: OpenAPIConfig = { ...openApiFormValue.value, host: normalizedHost, apiVersion }
+      storage.setItem('local:openAPIConfig', config).then(() => {
+        // 回写归一化后的地址，避免表单显示与实际保存不一致
+        openApiFormValue.value.host = normalizedHost
         ms.message.success(t('common.saveSuccess'))
       }).catch((err) => {
         ms.message.error(t('common.saveFail'))
@@ -173,17 +210,37 @@ function handleChangeLanuage(value: Language) {
 }
 
 function handleConnectionTest() {
-  getSunPanelVersion<SunPanelVersion.Info>(openApiFormValue.value.host, openApiFormValue.value.token).then(({ data }) => {
-    ms.message.success(t('settings.connectionTestSuccess', { version: `v${data.version}`, versionCode: data.versionCode }), {
-      closable: true,
-      duration: 10000,
+  const apiVersion = openApiFormValue.value.apiVersion || 'v2'
+  const host = normalizeOpenApiHost(openApiFormValue.value.host, apiVersion)
+  connectionTestResult.value = null
+  isConnectionTesting.value = true
+
+  if (apiVersion === 'v2') {
+    getV2Version({ host, token: openApiFormValue.value.token }).then((data) => {
+      const version = (data.version || '').replace(/^v/i, '')
+      connectionTestResult.value = {
+        type: 'success',
+        text: t('settings.connectionTestSuccess', { version: `v${version}`, versionCode: data.versionCode ?? '-' }),
+      }
+    }).catch((err) => {
+      connectionTestResult.value = { type: 'error', text: t('common.connectionTestFail') }
+      console.error(err)
+    }).finally(() => {
+      isConnectionTesting.value = false
     })
+    return
+  }
+
+  getSunPanelVersion<SunPanelVersion.Info>(host, openApiFormValue.value.token).then(({ data }) => {
+    connectionTestResult.value = {
+      type: 'success',
+      text: t('settings.connectionTestSuccess', { version: `v${data.version}`, versionCode: data.versionCode }),
+    }
   }).catch((err) => {
-    ms.message.error(t('common.connectionTestFail'), {
-      closable: true,
-      duration: 20000,
-    })
+    connectionTestResult.value = { type: 'error', text: t('common.connectionTestFail') }
     console.error(err)
+  }).finally(() => {
+    isConnectionTesting.value = false
   })
 }
 // function handleChangeTheme(value: Theme) {
@@ -288,24 +345,38 @@ function handleConnectionTest() {
 
       <div class="my-2">
         <NAlert type="info" closable size="small">
-          {{ t('settings.openAPINote', { version: "v1.4.0-beta24-04-11+" }) }}
-          <p class="mt-2">
-            {{ t("settings.guideOpenAPI") }}
-          </p>
+          <div class="leading-6">
+            <div>
+              <span class="mr-1 text-slate-500">{{ t('settings.openAPIPathLabel') }}</span>{{ openApiGuidePath }}
+            </div>
+            <div>{{ t('settings.openAPINote', { version: openApiMinVersion }) }}</div>
+          </div>
         </NAlert>
       </div>
 
       <NForm ref="openApiFormRef" :label-width="80" :model="openApiFormValue" :rules="openApiRules" size="small">
+        <NFormItem path="apiVersion">
+          <template #label>
+            <span class="text-slate-500 font-bold">
+              {{ t('settings.apiVersion') }}
+            </span>
+          </template>
+          <NSelect
+            v-model:value="openApiFormValue.apiVersion" :options="apiVersionOptions"
+            class="max-w-[200px]" @update:value="handleChangeApiVersion"
+          />
+        </NFormItem>
+
         <NFormItem path="host">
           <template #label>
             <span class="text-slate-500 font-bold">
               {{ t('common.urlAddress') }}
             </span>
             <span class="text-slate-400">
-              (eg: http://192.168.3.100:3002/openapi/v1)
+              (eg: {{ openApiPathExample }})
             </span>
           </template>
-          <NInput v-model:value="openApiFormValue.host" placeholder="eg: http://192.168.3.100:3002/openapi/v1" />
+          <NInput v-model:value="openApiFormValue.host" :placeholder="`eg: ${openApiPathExample}`" />
         </NFormItem>
         <NFormItem label="Token" path="token">
           <template #label>
@@ -313,10 +384,25 @@ function handleConnectionTest() {
               Token
             </span>
           </template>
-          <NInput v-model:value="openApiFormValue.token" type="password" />
-          <NButton attr-type="button" type="info" :disabled="openApiFormValue.host === '' || openApiFormValue.token === ''" @click="handleConnectionTest">
-            {{ t('common.connectionTest') }}
-          </NButton>
+          <div class="w-full">
+            <div class="flex items-center gap-2">
+              <NInput v-model:value="openApiFormValue.token" type="password" class="flex-1" />
+              <NButton
+                attr-type="button" type="info"
+                :disabled="openApiFormValue.host === '' || openApiFormValue.token === ''"
+                :loading="isConnectionTesting" @click="handleConnectionTest"
+              >
+                {{ t('common.connectionTest') }}
+              </NButton>
+            </div>
+            <div
+              v-if="connectionTestResult"
+              class="mt-1 text-xs leading-5"
+              :class="connectionTestResult.type === 'success' ? 'text-green-600' : 'text-red-500'"
+            >
+              {{ connectionTestResult.text }}
+            </div>
+          </div>
         </NFormItem>
 
         <NFormItem>
