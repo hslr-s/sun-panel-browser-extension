@@ -144,11 +144,11 @@ typings/                 # global namespace 类型（BaseType / SunPanelVersion�
 | 提交（V1） | `submitV1()` | `POST {host}/item/create`，body 为 `{title,url,lanUrl,iconUrl,description,itemGroupID,isSaveIcon}` |
 | 提交（V2） | `submitV2()` | `POST /openapi/v2/itemCards`，body 为 `{title,url,lanUrl,description,icon:{type:2,src,text:'',svgShrink:false},cardSize,showTitle,itemGroupID?}`；`icon.src` 用上传后的 `fileUrl`（未勾选保存图标时用在线地址） |
 
-V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示：`1×1=1`、`1×2=2`、`2×2=4`（默认 1×1），尺寸与「显示标题」开关在同一行。尺寸切换会重置标题显隐（`handleChangeCardSize`：`1×2` → `showTitle=false`，其他 → `true`），之后用户可用「显示标题」开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
+V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示，取值与官方 V2 文档一致：`1×1=1`、`1×2=2`、`2×1=3`、`2×2=4`、`2×4=5`、`4×4=6`、`1×full=20`（默认 1×1），尺寸与「显示标题」开关在同一行。尺寸切换会重置标题显隐（`handleChangeCardSize`：`1×2`(2) → `showTitle=false`，其他 → `true`），之后用户可用「显示标题」开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`，比官方的 50 更严）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
 
 未配置 OpenAPI 时整表单禁用，顶部红色 `NAlert` 引导去设置页。
 
-标题右侧的 `STip` 提示气泡里有两段：功能说明（`popup.functionDescription`）+ 「该功能基于 OpenAPI 开发」（`popup.openApiPowered`，用 `<i18n-t>` 把 `OpenAPI` 渲染成超链接）。链接地址是 `openApiDocUrl`：中文 `https://doc.sun-panel.top/zh_cn/openapi/v1/`，英文 `https://doc.sun-panel.top/openapi/v1/`。**V2 文档尚未发布到文档站**（`/zh_cn/openapi/v2/` 目前 404），所以先指向 V1，等 V2 上线改这一处即可。
+标题右侧的 `STip` 提示气泡里有两段：功能说明（`popup.functionDescription`）+ 「该功能基于 OpenAPI 开发」（`popup.openApiPowered`，用 `<i18n-t>` 把 `OpenAPI` 渲染成超链接）。链接地址是 `openApiDocUrl`：V1 按语言指向 `https://doc.sun-panel.top/zh_cn/openapi/v1/` 或 `https://doc.sun-panel.top/openapi/v1/`；V2 统一指向中文 `https://doc.sun-panel.top/zh_cn/openapi/v2/`（文档仓库 `sun-panel-doc` 提交 `edaeb033` 已发布；**英文站暂无 V2 文档，不要切到 `/openapi/v2/`，会 404**）。
 
 ### 4.3 设置页（settings）
 
@@ -263,9 +263,9 @@ V2 的失败策略（已与用户确认）：图标**下载失败或上传失败
 16. **host 由 `normalizeOpenApiHost()` 归一化**：只替换结尾的 `/openapi/v1|v2` 版本段；以 `/openapi` 结尾会补版本段；纯域名/端口会补 `/openapi/{version}`；其他自定义前缀原样保留。
 17. **V2 版本号带 `v` 前缀**（`v2.0.3`）：`compareVersions()` 已去掉每段开头非数字，拼提示文案时不要再加 `v`。V2 最低支持 `2.0.3`，低于此版本弹窗会顶部警告 + 禁用保存。
 18. **V2 图标上传限流**：私有图库非 PRO 每账号每 30 分钟 10 次（`GALLERY_UPLOAD_RATE_LIMIT_NON_PRO`）。下载或上传失败都**不创建卡片**（已与用户确认的策略），只提示错误。
-19. **V2 创建卡片不要传 `itemGroupID: 0`**：0 会被当作不存在的分组返回 404，没有分组时省略该字段。
+19. **V2 分组字段新旧兼容**：新文档创建卡片用 `itemCardGroupId`、分组响应主键是 `id`；旧服务端用 `itemGroupID`。`submitV2()` 两个字段都带，`applyItemGroupList()` 用 `item.id ?? item.itemGroupID` 归一；分组 ID 为 0 时不传（0 会被当作不存在的分组返回 404），交给服务端放默认分组。
 20. **V2 的 `isSaveIcon` 不使用**：客户端自己下载图标再上传图库，最终写 `icon: {type:2, src: fileUrl, text:'', svgShrink:false}`；勾选"保存图标文件"走的是 `/openapi/v2/gallery/uploads`，不是服务端下载。
 21. **分支命名**：Git 不允许同时存在 `refs/heads/dev` 与 `refs/heads/dev/0.1.7`，所以本版本分支叫 `v0.1.7`，不要尝试创建 `dev/0.1.7`。
-22. **非 PRO 限流文案的额度是配置项**：数字集中在 `util/openApi.ts` 的 `NON_PRO_RATE_LIMITS`（key 为错误 `reason`，值为 `{limit, windowMinutes}`），服务端调整频率时只改数字，提示逻辑不用动。判断限流用 `status === 429 || isRateLimitReason(reason)`（后者匹配 `_RATE_LIMIT_NON_PRO` 后缀，抗服务端改名）；`NON_PRO_RATE_LIMITS` 里找不到对应 key 时降级为不带次数的通用文案。等待时间来自服务端 `retryAfter`（秒），由 `buildRetryTip()` 向上取整后按量级换文案：`<60s` 显示秒、`<60min` 显示分钟、再往上显示「X 小时 Y 分钟」；没有 `retryAfter` 时显示「请稍后再试」。
+22. **非 PRO 限流文案的额度是配置项**：数字集中在 `util/openApi.ts` 的 `NON_PRO_RATE_LIMITS`（key 为错误 `reason`，值为 `{limit, windowMinutes}`），服务端调整频率时只改数字，提示逻辑不用动。新文档 `error_code.md` 已公布全部 7 个 reason 与额度：`GALLERY_UPLOAD`(10)、`ITEM_CARD_READ`(100)、`ITEM_CARD_CREATE`(50)、`ITEM_CARD_UPDATE`(50)、`ITEM_CARD_BATCH`(20)、`SITE_INFO_RESOLVE`(20)、`ITEM_CARD_GROUP_ITEMS`(10)，均为 30 分钟窗口，已全部配置。判断限流用 `status === 429 || isRateLimitReason(reason)`（后者匹配 `_RATE_LIMIT_NON_PRO` 后缀，抗服务端改名）；`NON_PRO_RATE_LIMITS` 里找不到对应 key 时降级为不带次数的通用文案。等待时间来自服务端 `retryAfter`（秒），由 `buildRetryTip()` 向上取整后按量级换文案：`<60s` 显示秒、`<60min` 显示分钟、再往上显示「X 小时 Y 分钟」；没有 `retryAfter` 时显示「请稍后再试」。
 23. **V2 错误映射在 `components/Home.vue: showV2Error()`**：`UNAUTHENTICATED` → token 失效；限流 → 带额度/`retryAfter` 的提示（通过 `renderRateLimitMessage()` 渲染，附「购买 PRO」链接 `https://pro.sun-panel.top`，toast 延长到 10s 且可手动关闭）；`UNSUPPORTED_FILE_FORMAT` → 换图标提示；`PRO_LICENSE_REQUIRED`/`PERMISSION_DENIED` → PRO/管理员权限提示；`VALIDATION_FAILED` 优先展示 `violations[0]`；其余兜底拼 `reason`。新增 reason 时加一条分支即可。
 24. **未配置 OpenAPI 时不发探测请求**：弹窗 `onMounted` 里 `isOpenApiConfigured` 为 false 时跳过版本探测（V1/V2 都一样），避免空 host 的相对请求失败刷错误日志。

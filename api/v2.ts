@@ -7,7 +7,9 @@ export interface V2VersionInfo {
 }
 
 export interface V2ItemCardGroup {
-  itemGroupID: number
+  /** 新文档分组主键为 id；旧服务端返回 itemGroupID，两者兼容 */
+  id?: number
+  itemGroupID?: number
   onlyName?: string
   title: string
   description?: string
@@ -40,9 +42,15 @@ export interface V2CreateItemCardPayload {
   textColor?: string
   customUrls?: Array<{ name: string, url: string }>
   remarks?: string
+  /** 新文档字段为 itemCardGroupId；同时带 itemGroupID 兼容未升级的服务端 */
+  itemCardGroupId?: number
   itemGroupID?: number
-  itemGroupOnlyName?: string
-  isSaveIcon?: boolean
+}
+
+/** 创建/查询卡片成功响应：请求体字段 + 文档返回的只读字段 */
+export interface V2ItemCardResp extends V2CreateItemCardPayload {
+  id?: number
+  itemCardGroupOnlyName?: string
 }
 
 /** GET /openapi/v2/version */
@@ -57,7 +65,7 @@ export function getV2ItemCardGroups(config: OpenApiV2Config) {
 
 /** POST /openapi/v2/itemCards */
 export function createV2ItemCard(config: OpenApiV2Config, payload: V2CreateItemCardPayload) {
-  return requestOpenApiV2<V2CreateItemCardPayload>(config, '/itemCards', {
+  return requestOpenApiV2<V2ItemCardResp>(config, '/itemCards', {
     method: 'POST',
     body: payload,
   })

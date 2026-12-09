@@ -10,7 +10,7 @@ import { supportedSunPanelVersion } from '@/util/versionComparison'
 import { removeTrailingSlash } from '@/util/cmn'
 import { getSunPanelVersion } from '@/api'
 import { createV2ItemCard, getV2ItemCardGroups, getV2Version, uploadV2GalleryFile } from '@/api/v2'
-import type { V2CreateItemCardPayload } from '@/api/v2'
+import type { V2CreateItemCardPayload, V2ItemCardGroup } from '@/api/v2'
 import type { ApiVersion } from '@/util/openApi'
 import { downloadIconAsFile, getNonProRateLimit, isRateLimitReason, normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
@@ -26,6 +26,7 @@ interface ImageListItem {
   checked: boolean
 }
 
+/** V1 分组结构，协议未变，保持原样 */
 interface ItemGroupListItem {
   onlyName?: string
   title: string
@@ -77,8 +78,10 @@ const formValue = ref({
 
 const isV2 = computed(() => apiVersion.value === 'v2')
 
-// 官方 API 文档：V2 文档尚未发布到文档站（/zh_cn/openapi/v2/ 目前 404），先统一指向已发布的 V1 文档
+// 官方 API 文档：中文 V2 文档已发布；英文站暂无 V2 文档，V2 时统一回退到中文 V2，避免 404
 const openApiDocUrl = computed(() => {
+  if (isV2.value)
+    return `${OPENAPI_DOC_HOST}/zh_cn/openapi/v2/`
   const isZh = locale.value.toLowerCase().startsWith('zh')
   return `${OPENAPI_DOC_HOST}${isZh ? '/zh_cn' : ''}/openapi/v1/`
 })
@@ -94,10 +97,15 @@ const isSaveDisabled = computed(() => {
   return isV2.value && (!isVersionSupported.value)
 })
 
+// 取值与官方 V2 文档一致：1=1×1、2=1×2、3=2×1、4=2×2、5=2×4、6=4×4、20=1×full
 const cardSizeOptions = [
   { label: '1×1', value: 1 },
   { label: '1×2', value: 2 },
+  { label: '2×1', value: 3 },
   { label: '2×2', value: 4 },
+  { label: '2×4', value: 5 },
+  { label: '4×4', value: 6 },
+  { label: '1×full', value: 20 },
 ]
 
 /** 切换尺寸时重置标题显隐：1×2 默认隐藏标题，其他尺寸默认显示 */
@@ -171,10 +179,23 @@ async function getUrl() {
   })
 }
 
+/** V1 分组处理：协议未变，保持原始逻辑，只认 itemGroupID */
 function applyItemGroupList(list: ItemGroupListItem[]) {
   itemGroupList.value = list
   if (list.length > 0) {
     formValue.value.itemGroupID = list[0].itemGroupID
+  }
+}
+
+/** V2 分组处理：新文档主键是 id，旧服务端返回 itemGroupID，归一到 itemGroupID 供下拉共用 */
+function applyItemGroupListV2(list: V2ItemCardGroup[]) {
+  const normalized: ItemGroupListItem[] = (list || []).map(item => ({
+    ...item,
+    itemGroupID: item.id ?? item.itemGroupID ?? 0,
+  }))
+  itemGroupList.value = normalized
+  if (normalized.length > 0) {
+    formValue.value.itemGroupID = normalized[0].itemGroupID
   }
 }
 
@@ -198,7 +219,7 @@ async function getItemGroupList() {
 async function getItemGroupListV2() {
   try {
     const list = await getV2ItemCardGroups(getV2Config())
-    applyItemGroupList(list || [])
+    applyItemGroupListV2(list || [])
   }
   catch (err) {
     console.error(err)
@@ -212,19 +233,13 @@ async function getItemGroupListV2() {
 
 function getIcoLinks(html: string): string[] {
   const $ = cheerio.load(html)
-  const icoTags = $('link[rel="shortcut icon"], link[rel="icon"]')
   const links: string[] = []
+  const seen = new Set<string>()
 
-  icoTags.each((index, element) => {
-    const tag = $(element)
-    const href = tag.attr('href')
-
-    if (href) {
-      // 检查是否重复
-      if (links.includes(href))
-        return
-
-      // console.log(href)
+  $('link[rel="shortcut icon"], link[rel="icon"]').each((_, element) => {
+    const href = $(element).attr('href')
+    if (href && !seen.has(href)) {
+      seen.add(href)
       links.push(href)
     }
   })
@@ -242,25 +257,22 @@ async function fetchWebsiteSource(url: string) {
       return await response.text()
 
     const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
+    const decoder = new TextDecoder()
+    let html = ''
     let received = 0
 
     while (received < MAX_HTML_BYTES) {
       const { done, value } = await reader.read()
       if (done)
         break
-      chunks.push(value)
+      // 流式解码，省掉 chunks 数组与二次 buffer 拷贝；stream:true 会正确处理跨 chunk 的多字节字符
+      html += decoder.decode(value, { stream: true })
       received += value.length
     }
-    reader.cancel()
+    // 提前终止读取时流可能已关闭，显式吞掉 cancel 的 rejection，避免 unhandled rejection
+    reader.cancel().catch(() => {})
 
-    const buffer = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
-    let offset = 0
-    for (const chunk of chunks) {
-      buffer.set(chunk, offset)
-      offset += chunk.length
-    }
-    return new TextDecoder().decode(buffer)
+    return html + decoder.decode()
   }
   catch (error) {
     console.error('Error fetching website source:', error)
@@ -269,15 +281,15 @@ async function fetchWebsiteSource(url: string) {
 }
 
 function parseIconUrl(url: string, baseUrl: string): string {
-  const urlObj = new URL(url, baseUrl)
-
-  // 判断是否是绝对地址
-  if (urlObj.protocol === 'http:' || urlObj.protocol === 'https:') {
-    return urlObj.toString()
+  // new URL 已按 baseUrl 把相对地址解析为绝对地址，data:/blob: 等也能原样保留；
+  // 原先的非 http(s) 分支会把 data: URI 拼成 baseUrl + 'data:...' 这种无效地址
+  try {
+    return new URL(url, baseUrl).toString()
   }
-
-  // 如果不是绝对地址，则使用基地址进行解析拼接
-  return baseUrl + url
+  catch {
+    // 畸形 href 只丢弃当前图标，不让整个列表解析中断
+    return ''
+  }
 }
 
 async function getIconAndUrl() {
@@ -297,15 +309,16 @@ async function getIconAndUrl() {
       for (let i = 0; i < icons.length; i++) {
         const element = icons[i]
         const iconUrl = parseIconUrl(element, currentUrl.value)
-        webSiteIcons.value.push({ iconUrl, checked: i === 0 })
-        if (i === 0) {
+        if (!iconUrl)
+          continue
+        webSiteIcons.value.push({ iconUrl, checked: webSiteIcons.value.length === 0 })
+        if (webSiteIcons.value.length === 1) {
           formValue.value.iconUrl = iconUrl
         }
-      // console.log(iconUrl)
       }
 
-      if (icons.length === 0) {
-        const urlObj = new URL(currentUrl.value, currentUrl.value)
+      if (webSiteIcons.value.length === 0) {
+        const urlObj = new URL(currentUrl.value)
         // 没有找到图标使用默认图标
         const iconUrl = `${urlObj.protocol}//${urlObj.host}/favicon.ico`
         webSiteIcons.value.push({ iconUrl, checked: true })
@@ -514,8 +527,10 @@ async function submitV2() {
     cardSize: formValue.value.cardSize,
     showTitle: formValue.value.showTitle,
   }
-  // itemGroupID 为 0 时不传，交给服务端放进默认分组
+  // 分组 ID 为 0 时不传，交给服务端放进默认分组
   if (formValue.value.itemGroupID) {
+    // 新文档字段为 itemCardGroupId，同时带 itemGroupID 兼容未升级的服务端
+    payload.itemCardGroupId = formValue.value.itemGroupID
     payload.itemGroupID = formValue.value.itemGroupID
   }
 

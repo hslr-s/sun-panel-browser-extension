@@ -13,7 +13,8 @@ import { normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
 const { t, locale } = useI18n()
 
-const versionName = browser.runtime.getManifest().version_name || browser.runtime.getManifest().version
+const manifest = browser.runtime.getManifest()
+const versionName = manifest.version_name || manifest.version
 
 interface OpenAPIConfig extends BaseType.OpenAPIConfig {
 }

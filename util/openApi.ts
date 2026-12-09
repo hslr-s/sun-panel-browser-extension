@@ -79,9 +79,12 @@ export interface NonProRateLimit {
  */
 export const NON_PRO_RATE_LIMITS: Record<string, NonProRateLimit> = {
   GALLERY_UPLOAD_RATE_LIMIT_NON_PRO: { limit: 10, windowMinutes: 30 },
-  // 文档标注创建卡片为非 PRO 50 次/30 分钟，但未公布 reason，按这个 key 匹配；
-  // 若服务端实际用别的名字，会走通用文案（仍提示限流，只是不显示次数），届时补一个 key 即可
+  ITEM_CARD_READ_RATE_LIMIT_NON_PRO: { limit: 100, windowMinutes: 30 },
   ITEM_CARD_CREATE_RATE_LIMIT_NON_PRO: { limit: 50, windowMinutes: 30 },
+  ITEM_CARD_UPDATE_RATE_LIMIT_NON_PRO: { limit: 50, windowMinutes: 30 },
+  ITEM_CARD_BATCH_RATE_LIMIT_NON_PRO: { limit: 20, windowMinutes: 30 },
+  SITE_INFO_RESOLVE_RATE_LIMIT_NON_PRO: { limit: 20, windowMinutes: 30 },
+  ITEM_CARD_GROUP_ITEMS_RATE_LIMIT_NON_PRO: { limit: 10, windowMinutes: 30 },
 }
 
 /** V2 的限流 reason 统一以 _RATE_LIMIT_NON_PRO 结尾，用后缀匹配更抗服务端改名 */
