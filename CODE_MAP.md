@@ -142,9 +142,9 @@ typings/                 # global namespace 类型（BaseType / SunPanelVersion�
 | 取分组（V2） | `getItemGroupListV2()` | `GET /openapi/v2/itemCardGroups`，返回数组；空数组时 `itemGroupID=0`（不传该字段，落默认分组） |
 | 图标上传（V2） | `downloadIconAsFile()` + `uploadV2GalleryFile()` | 勾选"同时保存图标文件"时：先 fetch 图标成 `File` → `POST /openapi/v2/gallery/uploads`（`type=2`）→ 拿 `fileUrl` |
 | 提交（V1） | `submitV1()` | `POST {host}/item/create`，body 为 `{title,url,lanUrl,iconUrl,description,itemGroupID,isSaveIcon}` |
-| 提交（V2） | `submitV2()` | `POST /openapi/v2/itemCards`，body 为 `{title,url,lanUrl,description,icon:{type:2,src,text:'',svgShrink:false},cardSize,showTitle,itemGroupID?}`；`icon.src` 用上传后的 `fileUrl`（未勾选保存图标时用在线地址） |
+| 提交（V2） | `submitV2()` | `POST /openapi/v2/itemCards`，body 为 `{title,url,lanUrl,description,icon:{type:2,src,text:'',svgShrink:false},cardSize,showTitle,showDescription,itemGroupID?}`；`icon.src` 用上传后的 `fileUrl`（未勾选保存图标时用在线地址） |
 
-V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示，取值与官方 V2 文档一致：`1×1=1`、`1×2=2`、`2×1=3`、`2×2=4`、`2×4=5`、`4×4=6`、`1×full=20`（默认 1×1），尺寸与「显示标题」开关在同一行。尺寸切换会重置标题显隐（`handleChangeCardSize`：`1×2`(2) → `showTitle=false`，其他 → `true`），之后用户可用「显示标题」开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`，比官方的 50 更严）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
+V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示，按 Sun-Panel V2 前端普通图标卡片（`microAppId === '0'`）的支持范围只暴露三种：`1×1=1`、`1×2=2`、`2×2=4`（默认 1×1），尺寸选择占一行，「显示标题」和「是否显示描述」开关各自占一行、标签在左开关在右，避免挤在一行。OpenAPI 文档虽接受 `3`(2×1)、`5`(2×4)、`6`(4×4)、`20`(1×full)，但这些尺寸在 V2 UI 编辑时不支持，不要加回下拉。尺寸切换会重置展示选项（`handleChangeCardSize`：`1×2`(2) → `showTitle=false` 且显示「是否显示描述」开关，其他尺寸 → `showTitle=true` 并隐藏该开关；`showDescription` 切换时重置为 `false`），之后用户可用开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`，比官方的 50 更严）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
 
 未配置 OpenAPI 时整表单禁用，顶部红色 `NAlert` 引导去设置页。
 

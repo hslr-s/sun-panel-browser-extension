@@ -70,10 +70,12 @@ const formValue = ref({
   description: '',
   itemGroupID: 0,
   isSaveIcon: true,
-  // cardSize: 1=1×1，2=1×2，4=2×2（OpenAPI V2 字段）
+  // cardSize: 1=1×1，2=1×2，4=2×2（普通图标卡片在 V2 UI 中支持这三种尺寸）
   cardSize: 1,
   // 1×2 默认隐藏标题，其他尺寸默认显示；切换尺寸时按默认值覆盖，之后用户可自行修改
   showTitle: true,
+  // 仅 1×2 展示该开关；默认关闭，切换离开 1×2 时重置，避免带上无效配置
+  showDescription: false,
 })
 
 const isV2 = computed(() => apiVersion.value === 'v2')
@@ -97,20 +99,18 @@ const isSaveDisabled = computed(() => {
   return isV2.value && (!isVersionSupported.value)
 })
 
-// 取值与官方 V2 文档一致：1=1×1、2=1×2、3=2×1、4=2×2、5=2×4、6=4×4、20=1×full
+// 对齐 Sun-Panel V2 前端普通图标卡片支持的尺寸：[1, 2, 4]（1×1、1×2、2×2）。
+// OpenAPI 文档虽然接受 3/5/6/20，但创建出的卡片在 V2 UI 编辑时不支持这些尺寸。
 const cardSizeOptions = [
   { label: '1×1', value: 1 },
   { label: '1×2', value: 2 },
-  { label: '2×1', value: 3 },
   { label: '2×2', value: 4 },
-  { label: '2×4', value: 5 },
-  { label: '4×4', value: 6 },
-  { label: '1×full', value: 20 },
 ]
 
-/** 切换尺寸时重置标题显隐：1×2 默认隐藏标题，其他尺寸默认显示 */
+/** 切换尺寸时重置展示选项：1×2 默认隐藏标题并显示描述开关，其他尺寸默认显示标题 */
 function handleChangeCardSize(value: number) {
   formValue.value.showTitle = value !== 2
+  formValue.value.showDescription = false
 }
 
 const rules = {
@@ -440,7 +440,7 @@ function showV2Error(err: unknown, fallbackKey: PopupErrorKey, scene: RateLimitS
 async function submitV1() {
   // 没有找到图标使用默认图标
   const url = `${removeTrailingSlash(openApiConfig.value.host)}/item/create`
-  // cardSize / showTitle 是 V2 字段，V1 请求体保持原样不携带
+  // cardSize / showTitle / showDescription 是 V2 字段，V1 请求体保持原样不携带
   const v1FormValue = {
     title: formValue.value.title,
     url: formValue.value.url,
@@ -526,6 +526,7 @@ async function submitV2() {
     },
     cardSize: formValue.value.cardSize,
     showTitle: formValue.value.showTitle,
+    showDescription: formValue.value.showDescription,
   }
   // 分组 ID 为 0 时不传，交给服务端放进默认分组
   if (formValue.value.itemGroupID) {
@@ -707,7 +708,7 @@ onMounted(async () => {
             </STip>
           </NFlex>
         </template>
-        <NFlex align="center" :size="8" class="w-full">
+        <div class="flex w-full flex-col gap-2">
           <NSelect
             v-model:value="formValue.cardSize"
             style="width: 110px;"
@@ -715,9 +716,15 @@ onMounted(async () => {
             :options="cardSizeOptions"
             @update:value="handleChangeCardSize"
           />
-          <span class="text-zinc-500">{{ t('popup.showTitle') }}</span>
-          <NSwitch v-model:value="formValue.showTitle" :disabled="!isVersionSupported" />
-        </NFlex>
+          <div class="flex w-full items-center justify-between">
+            <span class="text-sm text-zinc-500">{{ t('popup.showTitle') }}</span>
+            <NSwitch v-model:value="formValue.showTitle" :disabled="!isVersionSupported" />
+          </div>
+          <div v-if="formValue.cardSize === 2" class="flex w-full items-center justify-between">
+            <span class="text-sm text-zinc-500">{{ t('popup.showDescription') }}</span>
+            <NSwitch v-model:value="formValue.showDescription" :disabled="!isVersionSupported" />
+          </div>
+        </div>
       </NFormItem>
 
       <NFormItem path="iconUrl">

@@ -133,6 +133,7 @@
     "cardSize": "尺寸",
     "cardSizeTip": "卡片在 Sun-Panel 导航页中的尺寸，1×1 为默认。",
     "showTitle": "显示标题",
+    "showDescription": "是否显示描述",
     "apiV2NotReady": "OpenAPI V2 需要 Sun-Panel {version} 及以上版本，请检查设置中的地址和 Token，或切换到 V1。",
     "unSupportSunPanelVersionGroupWarning": "当前会默认保存到第一个分组",
     "unSupportSunPanelVersionSaveIconWarning": "当前会保存图标的在线链接",

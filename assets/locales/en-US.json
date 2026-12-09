@@ -132,6 +132,7 @@
     "cardSize": "Size",
     "cardSizeTip": "Card size on the Sun-Panel navigation page. 1×1 is the default.",
     "showTitle": "Show title",
+    "showDescription": "Show description",
     "apiV2NotReady": "OpenAPI V2 requires Sun-Panel {version} or above, please check the URL and Token in settings, or switch to V1.",
     "unSupportSunPanelVersionGroupWarning": "Currently, it will be saved to the first group by default.",
     "unSupportSunPanelVersionSaveIconWarning": "The online URL to the icon is currently saved",
