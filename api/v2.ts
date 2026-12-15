@@ -6,10 +6,17 @@ export interface V2VersionInfo {
   versionCode?: number
 }
 
+/** 普通卡片尺寸，V2 文档使用字符串枚举且只有三种 */
+export type V2CardSize = '1x1' | '1x2' | '2x2'
+
+/** 图标类型，V2 文档使用字符串枚举 */
+export type V2IconType = 'text' | 'imageUrl' | 'onlineIcon'
+
+/** 打开方式，V2 文档使用字符串枚举 */
+export type V2OpenMethod = 'currentTab' | 'newTab' | 'modal'
+
 export interface V2ItemCardGroup {
-  /** 新文档分组主键为 id；旧服务端返回 itemGroupID，两者兼容 */
-  id?: number
-  itemGroupID?: number
+  id: number
   onlyName?: string
   title: string
   description?: string
@@ -20,7 +27,7 @@ export interface V2ItemCardGroup {
 }
 
 export interface V2ItemCardIcon {
-  type: number
+  type: V2IconType
   src?: string
   text?: string
   svgShrink?: boolean
@@ -34,17 +41,15 @@ export interface V2CreateItemCardPayload {
   url: string
   lanUrl?: string
   description?: string
-  cardSize?: number
+  cardSize?: V2CardSize
   showTitle?: boolean
   showDescription?: boolean
   background?: string
-  openMethod?: number
+  openMethod?: V2OpenMethod
   textColor?: string
   customUrls?: Array<{ name: string, url: string }>
   remarks?: string
-  /** 新文档字段为 itemCardGroupId；同时带 itemGroupID 兼容未升级的服务端 */
   itemCardGroupId?: number
-  itemGroupID?: number
 }
 
 /** 创建/查询卡片成功响应：请求体字段 + 文档返回的只读字段 */
@@ -71,7 +76,7 @@ export function createV2ItemCard(config: OpenApiV2Config, payload: V2CreateItemC
   })
 }
 
-/** POST /openapi/v2/gallery/uploads，type=2 表示图标 */
+/** POST /openapi/v2/gallery/uploads，type=cardIcon 表示图标 */
 export function uploadV2GalleryFile(config: OpenApiV2Config, file: File) {
-  return uploadOpenApiV2(config, file, 2)
+  return uploadOpenApiV2(config, file, 'cardIcon')
 }

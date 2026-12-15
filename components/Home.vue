@@ -10,7 +10,7 @@ import { supportedSunPanelVersion } from '@/util/versionComparison'
 import { removeTrailingSlash } from '@/util/cmn'
 import { getSunPanelVersion } from '@/api'
 import { createV2ItemCard, getV2ItemCardGroups, getV2Version, uploadV2GalleryFile } from '@/api/v2'
-import type { V2CreateItemCardPayload, V2ItemCardGroup } from '@/api/v2'
+import type { V2CardSize, V2CreateItemCardPayload, V2ItemCardGroup } from '@/api/v2'
 import type { ApiVersion } from '@/util/openApi'
 import { downloadIconAsFile, getNonProRateLimit, isRateLimitReason, normalizeOpenApiHost, resolveApiVersion } from '@/util/openApi'
 
@@ -70,8 +70,8 @@ const formValue = ref({
   description: '',
   itemGroupID: 0,
   isSaveIcon: true,
-  // cardSize: 1=1×1，2=1×2，4=2×2（普通图标卡片在 V2 UI 中支持这三种尺寸）
-  cardSize: 1,
+  // cardSize: V2 文档字符串枚举，普通图标卡片仅支持 '1x1'、'1x2'、'2x2'
+  cardSize: '1x1' as V2CardSize,
   // 1×2 默认隐藏标题，其他尺寸默认显示；切换尺寸时按默认值覆盖，之后用户可自行修改
   showTitle: true,
   // 仅 1×2 展示该开关；默认关闭，切换离开 1×2 时重置，避免带上无效配置
@@ -99,17 +99,16 @@ const isSaveDisabled = computed(() => {
   return isV2.value && (!isVersionSupported.value)
 })
 
-// 对齐 Sun-Panel V2 前端普通图标卡片支持的尺寸：[1, 2, 4]（1×1、1×2、2×2）。
-// OpenAPI 文档虽然接受 3/5/6/20，但创建出的卡片在 V2 UI 编辑时不支持这些尺寸。
-const cardSizeOptions = [
-  { label: '1×1', value: 1 },
-  { label: '1×2', value: 2 },
-  { label: '2×2', value: 4 },
+// V2 文档规定普通卡片只有这三种字符串尺寸；容器/微应用卡片的其他尺寸不适用于本接口。
+const cardSizeOptions: Array<{ label: string, value: V2CardSize }> = [
+  { label: '1×1', value: '1x1' },
+  { label: '1×2', value: '1x2' },
+  { label: '2×2', value: '2x2' },
 ]
 
-/** 切换尺寸时重置展示选项：1×2 默认隐藏标题并显示描述开关，其他尺寸默认显示标题 */
-function handleChangeCardSize(value: number) {
-  formValue.value.showTitle = value !== 2
+/** 切换尺寸时重置展示选项：1x2 默认隐藏标题并显示描述开关，其他尺寸默认显示标题 */
+function handleChangeCardSize(value: V2CardSize) {
+  formValue.value.showTitle = value !== '1x2'
   formValue.value.showDescription = false
 }
 
@@ -187,11 +186,12 @@ function applyItemGroupList(list: ItemGroupListItem[]) {
   }
 }
 
-/** V2 分组处理：新文档主键是 id，旧服务端返回 itemGroupID，归一到 itemGroupID 供下拉共用 */
+/** V2 分组处理：响应主键为 id，映射到下拉共用的 itemGroupID */
 function applyItemGroupListV2(list: V2ItemCardGroup[]) {
   const normalized: ItemGroupListItem[] = (list || []).map(item => ({
-    ...item,
-    itemGroupID: item.id ?? item.itemGroupID ?? 0,
+    onlyName: item.onlyName,
+    title: item.title,
+    itemGroupID: item.id,
   }))
   itemGroupList.value = normalized
   if (normalized.length > 0) {
@@ -519,7 +519,7 @@ async function submitV2() {
     lanUrl: formValue.value.lanUrl,
     description: formValue.value.description,
     icon: {
-      type: 2,
+      type: 'imageUrl',
       src: iconSrc,
       text: '',
       svgShrink: false,
@@ -530,9 +530,7 @@ async function submitV2() {
   }
   // 分组 ID 为 0 时不传，交给服务端放进默认分组
   if (formValue.value.itemGroupID) {
-    // 新文档字段为 itemCardGroupId，同时带 itemGroupID 兼容未升级的服务端
     payload.itemCardGroupId = formValue.value.itemGroupID
-    payload.itemGroupID = formValue.value.itemGroupID
   }
 
   try {
@@ -720,7 +718,7 @@ onMounted(async () => {
             <span class="text-sm text-zinc-500">{{ t('popup.showTitle') }}</span>
             <NSwitch v-model:value="formValue.showTitle" :disabled="!isVersionSupported" />
           </div>
-          <div v-if="formValue.cardSize === 2" class="flex w-full items-center justify-between">
+          <div v-if="formValue.cardSize === '1x2'" class="flex w-full items-center justify-between">
             <span class="text-sm text-zinc-500">{{ t('popup.showDescription') }}</span>
             <NSwitch v-model:value="formValue.showDescription" :disabled="!isVersionSupported" />
           </div>
@@ -805,9 +803,10 @@ onMounted(async () => {
       </NButton>
 
       <!-- 临时预览按钮：确认限流提示效果后删除 -->
-      <NButton size="tiny" dashed style="width: 100%; margin-top: 8px;" @click="handlePreviewRateLimitTip">
+      <!-- <NButton size="tiny" dashed style="width: 100%; margin-top: 8px;" @click="handlePreviewRateLimitTip">
         预览限流提示（临时）
       </NButton>
+      -->
     </NForm>
   </NCard>
 

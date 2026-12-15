@@ -169,14 +169,17 @@ export async function requestOpenApiV2<T>(
   return parseV2Response<T>(response)
 }
 
+/** V2 图库文件分类，文档使用字符串枚举 */
+export type OpenApiV2GalleryFileType = 'unknown' | 'wallpaper' | 'cardIcon'
+
 /** 上传文件到当前账号的私有图库，multipart/form-data，Content-Type 由浏览器自动带 boundary */
 export async function uploadOpenApiV2(
   config: OpenApiV2Config,
   file: File,
-  type: 0 | 1 | 2 = 2,
+  type: OpenApiV2GalleryFileType = 'cardIcon',
 ): Promise<{ fileUrl: string }> {
   const formData = new FormData()
-  formData.append('type', String(type))
+  formData.append('type', type)
   formData.append('file', file, file.name)
 
   const response = await fetch(buildV2Url(config, '/gallery/uploads'), {

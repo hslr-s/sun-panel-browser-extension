@@ -140,11 +140,11 @@ typings/                 # global namespace 类型（BaseType / SunPanelVersion�
 | 抓图标 | `fetchWebsiteSource` + `getIcoLinks` + `parseIconUrl` | 用 cheerio 解析 `link[rel="icon"|"shortcut icon"]`，相对路径转绝对；没有则回退 `{origin}/favicon.ico`。`fetchWebsiteSource` 只流式读取前 256KB（`MAX_HTML_BYTES`）即取消，非 http(s) 页直接跳过 |
 | 取分组（V1） | `getItemGroupList()` | `POST {host}/itemGroup/getList`，`code===1000` 判定 token 失效 |
 | 取分组（V2） | `getItemGroupListV2()` | `GET /openapi/v2/itemCardGroups`，返回数组；空数组时 `itemGroupID=0`（不传该字段，落默认分组） |
-| 图标上传（V2） | `downloadIconAsFile()` + `uploadV2GalleryFile()` | 勾选"同时保存图标文件"时：先 fetch 图标成 `File` → `POST /openapi/v2/gallery/uploads`（`type=2`）→ 拿 `fileUrl` |
+| 图标上传（V2） | `downloadIconAsFile()` + `uploadV2GalleryFile()` | 勾选"同时保存图标文件"时：先 fetch 图标成 `File` → `POST /openapi/v2/gallery/uploads`（`type=cardIcon`）→ 拿 `fileUrl` |
 | 提交（V1） | `submitV1()` | `POST {host}/item/create`，body 为 `{title,url,lanUrl,iconUrl,description,itemGroupID,isSaveIcon}` |
-| 提交（V2） | `submitV2()` | `POST /openapi/v2/itemCards`，body 为 `{title,url,lanUrl,description,icon:{type:2,src,text:'',svgShrink:false},cardSize,showTitle,showDescription,itemGroupID?}`；`icon.src` 用上传后的 `fileUrl`（未勾选保存图标时用在线地址） |
+| 提交（V2） | `submitV2()` | `POST /openapi/v2/itemCards`，body 为 `{title,url,lanUrl,description,icon:{type:'imageUrl',src,text:'',svgShrink:false},cardSize,showTitle,showDescription,itemCardGroupId?}`；`icon.src` 用上传后的 `fileUrl`（未勾选保存图标时用在线地址） |
 
-V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示，按 Sun-Panel V2 前端普通图标卡片（`microAppId === '0'`）的支持范围只暴露三种：`1×1=1`、`1×2=2`、`2×2=4`（默认 1×1），尺寸选择占一行，「显示标题」和「是否显示描述」开关各自占一行、标签在左开关在右，避免挤在一行。OpenAPI 文档虽接受 `3`(2×1)、`5`(2×4)、`6`(4×4)、`20`(1×full)，但这些尺寸在 V2 UI 编辑时不支持，不要加回下拉。尺寸切换会重置展示选项（`handleChangeCardSize`：`1×2`(2) → `showTitle=false` 且显示「是否显示描述」开关，其他尺寸 → `showTitle=true` 并隐藏该开关；`showDescription` 切换时重置为 `false`），之后用户可用开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`，比官方的 50 更严）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
+V2 的失败策略（已与用户确认）：图标**下载失败或上传失败都不创建卡片**，只提示错误；私有图库非 PRO 限流（30 分钟 10 次）单独提示。卡片尺寸下拉只在 V2 显示，V2 文档规定普通卡片只接受字符串枚举 `1x1`、`1x2`、`2x2`（默认 `1x1`），容器/微应用卡片的其他尺寸不适用于本接口；下拉直接把这些字符串作为 value。尺寸选择占一行，「显示标题」和「是否显示描述」开关各自占一行、标签在左开关在右，避免挤在一行。尺寸切换会重置展示选项（`handleChangeCardSize`：`1x2` → `showTitle=false` 且显示「是否显示描述」开关，其他尺寸 → `showTitle=true` 并隐藏该开关；`showDescription` 切换时重置为 `false`），之后用户可用开关自行改。标题固定 20 字符上限（`TITLE_MAX_LENGTH`，比官方的 50 更严）：不做输入截断，靠表单 `max` 规则 + `handleSave` 里单独判断，超长时提示并拦截保存。V1 请求体会显式剔除 V2 字段。
 
 未配置 OpenAPI 时整表单禁用，顶部红色 `NAlert` 引导去设置页。
 
@@ -190,7 +190,7 @@ V2 的失败策略（已与用户确认）：图标**下载失败或上传失败
   - `postOpenApiRequest<T>`：拼 `openApiConfig.host`（去尾斜杠）并注入 `token` 头。
   - `openApiConfig` 是**模块级变量**，在模块加载时调一次 `getOpenApiConfig()` 且未 await → 冷启动早期可能还是空值。
   - `requestOpenApiV2<T>(config, path, {method, body})`：显式传 `{host, token}`，`host` 先按 V2 归一化，头用 `Authorization: Bearer`；GET 无 body，POST 走 JSON。
-  - `uploadOpenApiV2(config, file, type=2)`：`multipart/form-data`，字段 `type` + `file`，不手写 Content-Type（交给浏览器带 boundary）。
+  - `uploadOpenApiV2(config, file, type='cardIcon')`：`multipart/form-data`，字段 `type` + `file`，类型为字符串枚举（`unknown`/`wallpaper`/`cardIcon`），不手写 Content-Type（交给浏览器带 boundary）。
   - `OpenApiV2Error`：V2 的 `application/problem+json` 映射为 `{reason, status, detail, retryAfter, violations}`（`retryAfter` 取 body 字段，缺失时回退 `Retry-After` 头）。
 - `api/index.ts`：`getSunPanelVersion(host?, token?)` —— 传 host+token 时走 `postRequest` 直连（设置页测试连接），不传时走 `postOpenApiRequest`（弹窗读当前实例版本）。
 
@@ -235,7 +235,7 @@ V2 的失败策略（已与用户确认）：图标**下载失败或上传失败
 | `{host}/item/create` | POST，头 `token` | `components/Home.vue` | V1 新增图标卡片 |
 | `/openapi/v2/version` | GET，`Authorization: Bearer` | `api/v2.ts` | V2 版本探测（可能返回带 `v` 前缀的 `v2.0.3`） |
 | `/openapi/v2/itemCardGroups` | GET，Bearer | `api/v2.ts` | V2 分组列表，直接返回数组 |
-| `/openapi/v2/gallery/uploads` | POST multipart，Bearer | `api/v2.ts` | 上传图标到私有图库（`type=2`），返回 `{fileUrl}`；非 PRO 30 分钟 10 次 |
+| `/openapi/v2/gallery/uploads` | POST multipart，Bearer | `api/v2.ts` | 上传图标到私有图库（`type=cardIcon`），返回 `{fileUrl}`；非 PRO 30 分钟 10 次 |
 | `/openapi/v2/itemCards` | POST JSON，Bearer | `api/v2.ts` | V2 创建卡片，201 返回资源本身 |
 | `${VITE_SERVER_HOST}/statistics/push` | POST | `util/statistics.ts` | 匿名使用统计 |
 
@@ -263,8 +263,8 @@ V2 的失败策略（已与用户确认）：图标**下载失败或上传失败
 16. **host 由 `normalizeOpenApiHost()` 归一化**：只替换结尾的 `/openapi/v1|v2` 版本段；以 `/openapi` 结尾会补版本段；纯域名/端口会补 `/openapi/{version}`；其他自定义前缀原样保留。
 17. **V2 版本号带 `v` 前缀**（`v2.0.3`）：`compareVersions()` 已去掉每段开头非数字，拼提示文案时不要再加 `v`。V2 最低支持 `2.0.3`，低于此版本弹窗会顶部警告 + 禁用保存。
 18. **V2 图标上传限流**：私有图库非 PRO 每账号每 30 分钟 10 次（`GALLERY_UPLOAD_RATE_LIMIT_NON_PRO`）。下载或上传失败都**不创建卡片**（已与用户确认的策略），只提示错误。
-19. **V2 分组字段新旧兼容**：新文档创建卡片用 `itemCardGroupId`、分组响应主键是 `id`；旧服务端用 `itemGroupID`。`submitV2()` 两个字段都带，`applyItemGroupList()` 用 `item.id ?? item.itemGroupID` 归一；分组 ID 为 0 时不传（0 会被当作不存在的分组返回 404），交给服务端放默认分组。
-20. **V2 的 `isSaveIcon` 不使用**：客户端自己下载图标再上传图库，最终写 `icon: {type:2, src: fileUrl, text:'', svgShrink:false}`；勾选"保存图标文件"走的是 `/openapi/v2/gallery/uploads`，不是服务端下载。
+19. **V2 分组字段**：创建卡片只传 `itemCardGroupId`；分组列表响应主键是 `id`，`applyItemGroupListV2()` 直接映射到下拉用的 `itemGroupID`。项目尚未发布，不需要兼容旧服务端的 `itemGroupID`；分组 ID 为 0 时不传，交给服务端放默认分组。
+20. **V2 的 `isSaveIcon` 不使用**：客户端自己下载图标再上传图库，最终写 `icon: {type:'imageUrl', src: fileUrl, text:'', svgShrink:false}`；勾选"保存图标文件"走的是 `/openapi/v2/gallery/uploads`（`type=cardIcon`），不是服务端下载。
 21. **分支命名**：Git 不允许同时存在 `refs/heads/dev` 与 `refs/heads/dev/0.1.7`，所以本版本分支叫 `v0.1.7`，不要尝试创建 `dev/0.1.7`。
 22. **非 PRO 限流文案的额度是配置项**：数字集中在 `util/openApi.ts` 的 `NON_PRO_RATE_LIMITS`（key 为错误 `reason`，值为 `{limit, windowMinutes}`），服务端调整频率时只改数字，提示逻辑不用动。新文档 `error_code.md` 已公布全部 7 个 reason 与额度：`GALLERY_UPLOAD`(10)、`ITEM_CARD_READ`(100)、`ITEM_CARD_CREATE`(50)、`ITEM_CARD_UPDATE`(50)、`ITEM_CARD_BATCH`(20)、`SITE_INFO_RESOLVE`(20)、`ITEM_CARD_GROUP_ITEMS`(10)，均为 30 分钟窗口，已全部配置。判断限流用 `status === 429 || isRateLimitReason(reason)`（后者匹配 `_RATE_LIMIT_NON_PRO` 后缀，抗服务端改名）；`NON_PRO_RATE_LIMITS` 里找不到对应 key 时降级为不带次数的通用文案。等待时间来自服务端 `retryAfter`（秒），由 `buildRetryTip()` 向上取整后按量级换文案：`<60s` 显示秒、`<60min` 显示分钟、再往上显示「X 小时 Y 分钟」；没有 `retryAfter` 时显示「请稍后再试」。
 23. **V2 错误映射在 `components/Home.vue: showV2Error()`**：`UNAUTHENTICATED` → token 失效；限流 → 带额度/`retryAfter` 的提示（通过 `renderRateLimitMessage()` 渲染，附「购买 PRO」链接 `https://pro.sun-panel.top`，toast 延长到 10s 且可手动关闭）；`UNSUPPORTED_FILE_FORMAT` → 换图标提示；`PRO_LICENSE_REQUIRED`/`PERMISSION_DENIED` → PRO/管理员权限提示；`VALIDATION_FAILED` 优先展示 `violations[0]`；其余兜底拼 `reason`。新增 reason 时加一条分支即可。
