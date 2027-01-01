@@ -5,6 +5,7 @@ declare namespace BaseType{
   }
 
   interface HomePageConfig {
+    enabled?: boolean
     url: string
     spareUrl: string
     homePageInIframe: boolean

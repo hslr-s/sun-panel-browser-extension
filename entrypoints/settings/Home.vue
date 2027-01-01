@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
-import { NAlert, NButton, NCard, NDivider, NForm, NFormItem, NH1, NH2, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
+import { NAlert, NButton, NCard, NForm, NFormItem, NH2, NInput, NSelect, NSwitch, createDiscreteApi } from 'naive-ui'
 import type { FormInst, FormItemRule } from 'naive-ui'
-import type { Language, Theme } from '@/store/modules/app/helper'
+import type { Language } from '@/store/modules/app/helper'
 import { useAppStore } from '@/store'
 import { isValidHttpUrl } from '@/util/verifyRules'
+import { browserNewTab } from '@/util/nativeNewTab'
 import { STip } from '@/components'
 import { getSunPanelVersion } from '@/api'
-import { removeTrailingSlash } from '@/util/cmn'
 
 const { t, locale } = useI18n()
 
@@ -19,16 +19,20 @@ interface HomePageConfig extends BaseType.HomePageConfig {
 
 const ms = createDiscreteApi(['message', 'dialog'])
 const appStore = useAppStore()
+const hasNewTab = !!browser.runtime.getManifest().chrome_url_overrides?.newtab
 const openApiFormValue = ref<OpenAPIConfig>({
   host: '',
   token: '',
 })
 
-const homePageFormValue = ref<HomePageConfig>({
+const defaultHomePage: HomePageConfig = {
+  enabled: true,
   url: '',
   spareUrl: '',
   homePageInIframe: false,
-})
+}
+const homePageFormValue = ref<HomePageConfig>({ ...defaultHomePage })
+const homePageBusy = ref(true)
 
 // const appName = browser.runtime.getManifest().name
 // const themeOptions: { label: string, key: string, value: Theme }[] = [
@@ -116,11 +120,13 @@ onMounted(() => {
 })
 
 function getConfig() {
-  storage.getItem<HomePageConfig>('local:homePageConfig').then((cfg) => {
-    if (cfg) {
-      homePageFormValue.value = cfg as HomePageConfig
-    }
-  })
+  if (hasNewTab) {
+    storage.getItem<HomePageConfig>('local:homePageConfig').then((cfg) => {
+      homePageFormValue.value = { ...defaultHomePage, ...cfg }
+    }).finally(() => {
+      homePageBusy.value = false
+    })
+  }
 
   storage.getItem<OpenAPIConfig>('local:openAPIConfig').then((cfg) => {
     if (cfg) {
@@ -129,22 +135,40 @@ function getConfig() {
   })
 }
 
-function handleSaveHomePageConfig(e: MouseEvent) {
-  e.preventDefault()
-  homePageFormRef.value?.validate((errors) => {
-    if (!errors) {
-      storage.setItem('local:homePageConfig', { ...homePageFormValue.value }).then(() => {
-        ms.message.success(t('common.saveSuccess'))
-      }).catch((err) => {
-        ms.message.error(t('common.saveFail'))
-        console.error(err)
-      })
-    }
-    else {
-      console.error(errors)
-      ms.message.error(t('form.error'))
-    }
-  })
+async function handleToggleHomePage(enabled: boolean) {
+  homePageBusy.value = true
+  try {
+    // 开关即时生效，不把尚未校验、保存的地址写入配置。
+    const saved = await storage.getItem<HomePageConfig>('local:homePageConfig')
+    await storage.setItem('local:homePageConfig', { ...defaultHomePage, ...saved, enabled })
+    homePageFormValue.value.enabled = enabled
+  }
+  catch (err) {
+    ms.message.error(t('common.saveFail'))
+    console.error(err)
+  }
+  finally {
+    homePageBusy.value = false
+  }
+}
+
+async function handleSaveHomePageConfig() {
+  if (!homePageFormRef.value || homePageBusy.value)
+    return
+
+  homePageBusy.value = true
+  try {
+    await homePageFormRef.value.validate()
+    await storage.setItem('local:homePageConfig', { ...homePageFormValue.value })
+    ms.message.success(t('common.saveSuccess'))
+  }
+  catch (err) {
+    ms.message.error(t(Array.isArray(err) ? 'form.error' : 'common.saveFail'))
+    console.error(err)
+  }
+  finally {
+    homePageBusy.value = false
+  }
 }
 
 function handleSaveOpenAPIConfig(e: MouseEvent) {
@@ -223,16 +247,24 @@ function handleConnectionTest() {
       </div> -->
     </NCard>
 
-    <NCard style="border-radius: 1rem;margin-top: 10px;">
+    <NCard v-if="hasNewTab" style="border-radius: 1rem;margin-top: 10px;">
       <template #header>
         {{ t('common.newTab') }}
       </template>
+      <template #header-extra>
+        <div class="flex items-center gap-3">
+          <span>{{ t('settings.openHomePage') }}</span>
+          <NSwitch
+            :value="homePageFormValue.enabled" :disabled="homePageBusy"
+            :aria-label="t('settings.openHomePage')" @update:value="handleToggleHomePage"
+          />
+        </div>
+      </template>
 
-      <NForm ref="homePageFormRef" :label-width="80" :model="homePageFormValue" :rules="homePageRules" size="small">
-        <!-- <NDivider title-placement="left">
-          {{ t('settings.homePageUrl') }}
-        </NDivider> -->
-
+      <p v-if="!homePageFormValue.enabled" class="text-slate-500">
+        {{ t(browserNewTab.message) }}
+      </p>
+      <NForm v-else ref="homePageFormRef" :label-width="80" :model="homePageFormValue" :rules="homePageRules" size="small">
         <div class="my-2">
           <NAlert type="info" closable size="small">
             {{ t('settings.homePageUrlNote') }}
@@ -273,7 +305,7 @@ function handleConnectionTest() {
 
         <NFormItem>
           <div class="flex justify-end">
-            <NButton attr-type="button" type="success" @click="handleSaveHomePageConfig">
+            <NButton attr-type="button" type="success" :disabled="homePageBusy" @click="handleSaveHomePageConfig">
               {{ t('common.save') }}
             </NButton>
           </div>

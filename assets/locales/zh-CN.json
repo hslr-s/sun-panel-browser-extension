@@ -82,6 +82,10 @@
   "settings": {
     "interface": "界面",
     "homePageUrl": "首页地址",
+    "openHomePage": "自动打开首页",
+    "homePageDisabledEdge": "新标签页将打开 Edge 使用的微软在线页面（ntp.msn.com），需要联网。已保存的地址和内嵌设置会保留。如需使用其他扩展的新标签页，请改用精简版。",
+    "homePageDisabledChrome": "新标签页将打开 Chrome 内置页面，已保存的地址和内嵌设置会保留。如需使用其他扩展的新标签页，请改用精简版。",
+    "homePageDisabled": "新标签页将显示空白页，已保存的地址和内嵌设置会保留。如需使用浏览器原有的新标签页，请改用精简版。",
     "mainUrl": "主要地址",
     "spareUrl": "备用地址",
     "homePageUrlNote": "当点击新标签页的时候，会自动跳转到首页地址，优先使用主要地址，如果主要地址链接不通的使用会使用备用地址。当您有内网和公网两个地址，推荐主要地址填写为内网地址。",
@@ -91,7 +95,7 @@
     "connectionTestSuccess": "测试通过，当前自托管的 Sun-Panel 版本号为：{version}，版本序号为：{versionCode}"
   },
   "homePage": {
-    "noSetHomePageUrl": "还未设置首页地址，请点击前往设置",
+    "noSetHomePageUrl": "设置新标签页",
     "currentSpareUrlAddress": "当前为备用地址",
     "currentUrlAddress": "当前为主要地址"
   },
