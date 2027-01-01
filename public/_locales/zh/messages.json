@@ -1,6 +1,15 @@
 {
+  "newTabTitle": {
+    "message": "新建标签页"
+  },
   "extName": {
     "message": "Sun-Panel BE"
+  },
+  "extNameLite": {
+    "message": "Sun-Panel BE 精简版"
+  },
+  "extDescriptionLite": {
+    "message": "将网页保存到你自托管的 Sun-Panel，保留浏览器原有的新标签页。"
   },
   "extDescription": {
     "message": "Sun-Panel 一个支持自托管的NAS、服务器、浏览器首页。此为Sun-Panel的浏览器辅助插件"

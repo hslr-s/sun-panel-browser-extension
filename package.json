@@ -7,10 +7,13 @@
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
+    "dev:lite": "wxt -c wxt.lite.config.ts",
     "build": "wxt build",
     "build:firefox": "wxt build -b firefox",
+    "build:lite": "wxt build -c wxt.lite.config.ts",
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
+    "zip:lite": "wxt zip -c wxt.lite.config.ts",
     "compile": "vue-tsc --noEmit",
     "postinstall": "wxt prepare",
     "lint": "eslint .",

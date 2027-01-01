@@ -6,11 +6,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" href="./favicon.svg" />
   <title>New Tab - Sun-Panel BE</title>
-  <meta name="manifest.type" content="browser_action" />
   <style>
-    html ,body {
+    html {
+      color-scheme: light dark;
       overflow: hidden;
-      background-color: #18181b;
+    }
+
+    #iframe-sun-panel {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
     }
   </style>
 </head>
